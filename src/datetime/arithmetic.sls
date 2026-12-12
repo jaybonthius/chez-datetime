@@ -409,10 +409,15 @@
           total)
         (/ (+ (internal-time d) (* (internal-days d) day-ns)) (unit-nanoseconds unit))))
 
+  ;; Temporal's DifferencePlainDateTimeWithRounding: equal date-times differ
+  ;; by nothing even at the ends of the range; others must both be in range.
   (define (difference-date-time-rounded who d1 t1 d2 t2 largest increment smallest mode)
     (if (and (plain-date=? d1 d2) (= t1 t2))
         (make-internal 0 0 0 0 0)
-        (let ([d (difference-date-time d1 t1 d2 t2 largest)])
+        (let ([d (begin
+                   (make-date-time who d1 t1)
+                   (make-date-time who d2 t2)
+                   (difference-date-time d1 t1 d2 t2 largest))])
           (if (and (eq? smallest 'nanosecond) (= increment 1))
               d
               (round-relative d (utc-ns d1 t1) (utc-ns d2 t2) d1 t1 #f largest increment smallest mode)))))
@@ -667,13 +672,15 @@
     (zoned who (start-of-day-ns who zone d) zone))
 
   (define (add-zoned who ns zone d)
-    (if (fx= (internal-date-sign d) 0)
-        (+ ns (internal-time d))
-        (let-values ([(d0 t0) (zone-date-time zone ns)])
-          (+ (zone-epoch-nanoseconds who zone
-               (add-date who d0 (internal-years d) (internal-months d) (internal-weeks d) (internal-days d))
-               t0 'compatible)
-             (internal-time d)))))
+    (instant-ns
+      (ns->instant who
+        (if (fx= (internal-date-sign d) 0)
+            (+ ns (internal-time d))
+            (let-values ([(d0 t0) (zone-date-time zone ns)])
+              (+ (zone-epoch-nanoseconds who zone
+                   (add-date who d0 (internal-years d) (internal-months d) (internal-weeks d) (internal-days d))
+                   t0 'compatible)
+                 (internal-time d)))))))
 
   (define (zoned-date-time-add z amount)
     (define who 'zoned-date-time-add)
@@ -848,7 +855,10 @@
           (let-values ([(target-date target-time) (plain-target who s relative)])
             (if (and (plain-date=? relative target-date) (zero? target-time))
                 0
-                (let ([d (difference-date-time relative 0 target-date target-time unit)])
+                (let ([d (begin
+                           (make-date-time who relative 0)
+                           (make-date-time who target-date target-time)
+                           (difference-date-time relative 0 target-date target-time unit))])
                   (if (eq? unit 'nanosecond)
                       (internal-time d)
                       (total-relative d (utc-ns relative 0) (utc-ns target-date target-time) relative 0 #f unit)))))]
@@ -881,8 +891,10 @@
 
   (define (span-ns-from who s relative)
     (let* ([later (add-date who relative (span-years s) (span-months s) (span-weeks s) 0)]
-           [days (+ (span-days s) (- (date-days later) (date-days relative)))])
-      (+ (- (span-time-nanoseconds s) (* (span-days s) day-ns)) (* days day-ns))))
+           [days (+ (span-days s) (- (date-days later) (date-days relative)))]
+           [ns (+ (- (span-time-nanoseconds s) (* (span-days s) day-ns)) (* days day-ns))])
+      (unless (span-valid? 0 0 0 0 0 0 0 0 0 ns) (raise-datetime-error who "span out of range"))
+      ns))
 
   (define (span->duration s)
     (check-span 'span->duration s)

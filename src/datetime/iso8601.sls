@@ -185,7 +185,7 @@
   ;; and a zone name from its annotation.
   (define-record-type parsed
     (sealed #t)
-    (fields year month day time offset offset-seconds? z? zone-name))
+    (fields year month day time offset offset-seconds? z? zone-name iso-calendar?))
 
   (define (date-part s i)
     (let* ([n (string-length s)]
@@ -334,14 +334,14 @@
                      [else #f])))))))
 
   ;; RFC 9557's suffixes: at most one zone, then keys and values. A critical
-  ;; key this library does not know, or a calendar other than ISO 8601,
-  ;; makes the string one it cannot read. Returns the zone name, or "" for
-  ;; none, or #f.
+  ;; key this library does not know makes the string one it cannot read.
+  ;; Returns the zone name, or "" for none, and the calendar, or "" for
+  ;; none; or #f.
   (define (annotations s i)
     (let ([n (string-length s)])
       (let loop ([i i] [zone ""] [first? #t] [calendar #f] [calendar-critical? #f])
         (cond
-          [(fx= i n) (and (or (not calendar) (string-ci=? calendar "iso8601")) zone)]
+          [(fx= i n) (cons zone (or calendar ""))]
           [(not (char=? (string-ref s i) #\[)) #f]
           [else
            (let ([close (let find ([j (fx+ i 1)])
@@ -387,10 +387,16 @@
                                (if offset (values offset seconds? #f j) (values #f #f #f #f)))]
                             [else (values #f #f #f i)])])
              (and i time
-                  (let ([zone (annotations s i)])
-                    (and zone
+                  (let ([suffixes (annotations s i)])
+                    (and suffixes
                          (make-parsed year month day (and (not (eq? time 'none)) time) offset seconds? z?
-                           (and (not (string=? zone "")) zone)))))))))
+                           (and (not (string=? (car suffixes) "")) (car suffixes))
+                           (iso-calendar? (cdr suffixes))))))))))
+
+  ;; This library has only ISO 8601's calendar; instants and times have
+  ;; none, so a string for one may name any.
+  (define (iso-calendar? calendar)
+    (or (string=? calendar "") (string-ci=? calendar "iso8601")))
 
   (define (parsed-wall p)
     (fx+ (fx* 86400 (days-from-civil (parsed-year p) (parsed-month p) (parsed-day p)))
@@ -413,14 +419,14 @@
   (define (iso8601->plain-date s)
     (check-string 'iso8601->plain-date s)
     (let ([p (parse-temporal s)])
-      (and p (not (parsed-z? p))
+      (and p (not (parsed-z? p)) (parsed-iso-calendar? p)
            (days-in-range? (days-from-civil (parsed-year p) (parsed-month p) (parsed-day p)))
            (%make-plain-date (parsed-year p) (parsed-month p) (parsed-day p)))))
 
   (define (iso8601->plain-date-time s)
     (check-string 'iso8601->plain-date-time s)
     (let ([p (parse-temporal s)])
-      (and p (not (parsed-z? p))
+      (and p (not (parsed-z? p)) (parsed-iso-calendar? p)
            (wall-in-range? (parsed-wall p) (parsed-nanosecond p))
            (wall-seconds->plain-date-time (parsed-wall p) (parsed-nanosecond p)))))
 
@@ -458,6 +464,10 @@
             (and p (parsed-time p) (not (parsed-z? p)) (nanoseconds->plain-time (parsed-time p))))
           (and (not (month-day-or-year-month? s)) (time-only 0)))))
 
+  ;; Temporal's CheckISODaysRange, which a date given with both an offset
+  ;; and a zone must pass before the zone is consulted.
+  (define (days-in-temporal-range? days) (fx<= -100000000 days 100000000))
+
   ;; Temporal's offset option for a string that gives both an offset and a
   ;; zone; an offset given only to the minute also matches a zone offset
   ;; that rounds to it.
@@ -466,11 +476,13 @@
       (or (offset-instant wall ns offset) (raise-datetime-error who "instant out of range")))
     (define (matches? zone-offset)
       (or (= (* zone-offset 1000000000) offset)
-          (and (not seconds?) (= (* 60000000000 (round-to-increment zone-offset 60 'half-expand)) offset))))
+          (and (not seconds?) (= (* 1000000000 (round-to-increment zone-offset 60 'half-expand)) offset))))
     (case conflict
       [(use) (by-offset)]
       [(ignore) (wall->instant who zone wall ns choice)]
       [else
+       (unless (days-in-temporal-range? (fxdiv wall 86400))
+         (raise-datetime-error who "date out of range" wall))
        (let-values ([(kind before after) (zone-possible-offsets zone wall)])
          (cond
            [(and (not (eq? kind 'gap)) (matches? before)) (wall->instant who zone wall ns 'earlier)]
@@ -487,7 +499,7 @@
        (check-disambiguation who choice)
        (check-offset-conflict who conflict)
        (let ([p (parse-temporal s)])
-         (and p (parsed-zone-name p)
+         (and p (parsed-zone-name p) (parsed-iso-calendar? p)
               (let ([zone (time-zone (parsed-zone-name p))])
                 (if (not (parsed-time p))
                     (plain-date->zoned-date-time

@@ -7,7 +7,7 @@ DEPENDENCIES := $(TEST_DIR)/build/obj/src
 LIBDIRS := src::$(OBJ)/src:$(DEPENDENCIES)
 TESTS := $(sort $(wildcard tests/*-test.sps))
 
-.PHONY: deps build test bench conformance tz-data clean $(TESTS:%=run/%)
+.PHONY: deps build test bench conformance tz-data test262-data clean $(TESTS:%=run/%)
 
 deps:
 	$(MAKE) -C $(TEST_DIR) SCHEME=$(SCHEME) CAP='$(CAP)' build
@@ -42,6 +42,17 @@ tz-data:
 	rm -rf build/tz && mkdir -p build/tz
 	cd $(TZ_SRC) && ./zic -b fat -d $(abspath build/tz/fat) $(TZ_FILES) && ./zic -b slim -d $(abspath build/tz/slim) $(TZ_FILES)
 	$(SCHEME) -q --script gen-zones.ss build/tz $(abspath $(TZ_SRC))/zdump tests/tz
+
+# POLYFILL is polyfill/lib of https://github.com/tc39/proposal-temporal,
+# TEST262 a checkout of https://github.com/tc39/test262, and ICU_TZ the
+# ICU zone data (tzdata/icunew/RELEASE/44/le of
+# https://github.com/unicode-org/icu-data) for the release tests/tz holds.
+POLYFILL ?=
+TEST262 ?=
+ICU_TZ ?=
+
+test262-data:
+	ICU_TIMEZONE_FILES_DIR=$(ICU_TZ) node gen-test262.mjs $(POLYFILL) $(TEST262) tests/test262/calls.scm
 
 clean:
 	rm -rf build
