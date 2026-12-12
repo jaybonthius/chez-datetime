@@ -7,7 +7,7 @@ DEPENDENCIES := $(TEST_DIR)/build/obj/src
 LIBDIRS := src::$(OBJ)/src:$(DEPENDENCIES)
 TESTS := $(sort $(wildcard tests/*-test.sps))
 
-.PHONY: deps build test bench conformance clean $(TESTS:%=run/%)
+.PHONY: deps build test bench conformance tz-data clean $(TESTS:%=run/%)
 
 deps:
 	$(MAKE) -C $(TEST_DIR) SCHEME=$(SCHEME) CAP='$(CAP)' build
@@ -27,6 +27,21 @@ $(TESTS:%=run/%): run/%: build
 	status=$$?; cat $$err >&2; \
 	if [ $$status -ne 0 ] || [ -s $$err ]; then rm -f $$err; echo "FAIL $*" >&2; exit 1; fi; \
 	rm -f $$err
+
+conformance: build
+	$(CAP) $(SCHEME) -q --libdirs '$(LIBDIRS)' --compile-imported-libraries --optimize-level $(LEVEL) \
+	  --program tests/conformance.sps
+
+# TZ_SRC is a checkout of https://github.com/eggert/tz at the release the
+# fixtures name; its own zic and zdump build them.
+TZ_SRC ?=
+TZ_FILES := africa antarctica asia australasia europe northamerica southamerica etcetera backward factory
+
+tz-data:
+	$(MAKE) -C $(TZ_SRC) zic zdump
+	rm -rf build/tz && mkdir -p build/tz
+	cd $(TZ_SRC) && ./zic -b fat -d $(abspath build/tz/fat) $(TZ_FILES) && ./zic -b slim -d $(abspath build/tz/slim) $(TZ_FILES)
+	$(SCHEME) -q --script gen-zones.ss build/tz $(abspath $(TZ_SRC))/zdump tests/tz
 
 clean:
 	rm -rf build
