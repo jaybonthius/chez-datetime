@@ -46,34 +46,48 @@
          (plain-time-nanosecond x) #f #f #f #f)]
       [else (assertion-violationf who "~s is not a date, time, date-time, zoned date-time or instant" x)]))
 
-  ;; A directive: flags, then a width, then colons or a dot, then a letter.
+  ;; A directive: flags, then a width, then colons, or a dot and a
+  ;; precision, then a letter.
   (define-record-type directive
     (sealed #t)
-    (fields pad letter-case width colons dot? letter end))
+    (fields pad letter-case width colons dot? precision letter end))
 
+  ;; Widths and precisions follow jiff: below 256, and padding to at most
+  ;; 20 characters, so a pattern cannot ask for unbounded output.
   (define (read-directive who pattern i)
     (let ([n (string-length pattern)])
+      (define (char-at i) (and (fx< i n) (string-ref pattern i)))
+      (define (number i k)
+        (let loop ([j i] [v 0])
+          (let ([c (char-at j)])
+            (cond
+              [(and c (char<=? #\0 c #\9))
+               (let ([v (fx+ (fx* 10 v) (fx- (char->integer c) 48))])
+                 (when (fx> v 255) (assertion-violationf who "~s has a width or precision above 255" pattern))
+                 (loop (fx+ j 1) v))]
+              [(fx= j i) (k #f j)]
+              [else (k v j)]))))
+      (define (letter-at i)
+        (or (char-at i) (assertion-violationf who "~s ends inside a directive" pattern)))
       (let flags ([i i] [pad #f] [letter-case #f])
-        (let ([c (and (fx< i n) (string-ref pattern i))])
-          (case c
-            [(#\_) (flags (fx+ i 1) #\space letter-case)]
-            [(#\-) (flags (fx+ i 1) 'none letter-case)]
-            [(#\0) (flags (fx+ i 1) #\0 letter-case)]
-            [(#\^) (flags (fx+ i 1) pad 'upper)]
-            [(#\#) (flags (fx+ i 1) pad 'swap)]
-            [else
-             (let width ([i i] [w #f])
-               (let ([c (and (fx< i n) (string-ref pattern i))])
-                 (if (and c (char<=? #\0 c #\9) (fx< (or w 0) 1000))
-                     (width (fx+ i 1) (fx+ (fx* 10 (or w 0)) (fx- (char->integer c) 48)))
+        (case (char-at i)
+          [(#\_) (flags (fx+ i 1) #\space letter-case)]
+          [(#\-) (flags (fx+ i 1) 'none letter-case)]
+          [(#\0) (flags (fx+ i 1) #\0 letter-case)]
+          [(#\^) (flags (fx+ i 1) pad 'upper)]
+          [(#\#) (flags (fx+ i 1) pad 'swap)]
+          [else
+           (number i
+             (lambda (width i)
+               (let ([width (and width (fxmin width 20))])
+                 (if (eqv? (char-at i) #\.)
+                     (number (fx+ i 1)
+                       (lambda (precision i)
+                         (make-directive pad letter-case width 0 #t precision (letter-at i) (fx+ i 1))))
                      (let colons ([i i] [k 0])
-                       (let ([c (and (fx< i n) (string-ref pattern i))])
-                         (cond
-                           [(and c (char=? c #\:) (fx< k 3)) (colons (fx+ i 1) (fx+ k 1))]
-                           [(and c (char=? c #\.) (fx= k 0) (fx< (fx+ i 1) n))
-                            (make-directive pad letter-case (and w (fxmin w 20)) 0 #t (string-ref pattern (fx+ i 1)) (fx+ i 2))]
-                           [c (make-directive pad letter-case (and w (fxmin w 20)) k #f c (fx+ i 1))]
-                           [else (assertion-violationf who "~s ends inside a directive" pattern)]))))))])))))
+                       (if (and (eqv? (char-at i) #\:) (fx< k 3))
+                           (colons (fx+ i 1) (fx+ k 1))
+                           (make-directive pad letter-case width k #f #f (letter-at i) (fx+ i 1))))))))]))))
 
   (define (expansion letter)
     (case letter
@@ -92,19 +106,18 @@
            [width (or (directive-width d) default-width)]
            [digits (number->string (abs v))]
            [fill (fx- width (fx+ (string-length digits) (if (< v 0) 1 0)))])
+      (when (and (eqv? pad #\space) (fx> fill 0)) (put-string out (make-string fill #\space)))
       (when (< v 0) (put-char out #\-))
-      (when (and (char? pad) (fx> fill 0))
-        (put-string out (make-string fill pad)))
+      (when (and (eqv? pad #\0) (fx> fill 0)) (put-string out (make-string fill #\0)))
       (put-string out digits)))
 
+  ;; The # flag as GNU's strftime, and so Emacs and date(1), have it: names
+  ;; in capitals, and AM, PM and zone abbreviations in small letters.
   (define (put-text out s d)
     (put-string out
       (case (directive-letter-case d)
         [(upper) (string-upcase s)]
-        [(swap) (cond
-                  [(string=? s (string-upcase s)) (string-downcase s)]
-                  [(string=? s (string-downcase s)) (string-upcase s)]
-                  [else s])]
+        [(swap) (if (memv (directive-letter d) '(#\a #\A #\b #\B #\h)) (string-upcase s) (string-downcase s))]
         [else s])))
 
   (define (offset-text offset colons)
@@ -120,11 +133,13 @@
                       [(fx> m 0) (string-append ":" (two m))]
                       [else ""]))])))
 
-  (define (fraction-text ns width)
-    (let ([digits (let ([s (number->string (fx+ ns 1000000000))]) (substring s 1 10))])
-      (if width
-          (if (fx<= width 9) (substring digits 0 width) (string-append digits (make-string (fx- width 9) #\0)))
-          (let loop ([k 9]) (if (and (fx> k 1) (char=? (string-ref digits (fx- k 1)) #\0)) (loop (fx- k 1)) (substring digits 0 k))))))
+  ;; Digits is how many to write, truncating, or #f for as many as the
+  ;; nanoseconds need and at least one.
+  (define (fraction-text ns digits)
+    (let ([all (let ([s (number->string (fx+ ns 1000000000))]) (substring s 1 10))])
+      (if digits
+          (substring all 0 (fxmin digits 9))
+          (let loop ([k 9]) (if (and (fx> k 1) (char=? (string-ref all (fx- k 1)) #\0)) (loop (fx- k 1)) (substring all 0 k))))))
 
   (define (week-number doy weekday first-day)
     (fxquotient (fx+ (fx- doy 1) (fx- 7 (fxmodulo (fx- weekday first-day) 7))) 7))
@@ -134,100 +149,116 @@
     (unless (string? pattern) (assertion-violationf who "~s is not a string" pattern))
     (let ([f (value->fields who x)] [out (open-output-string)])
       (define (need v what) (or v (assertion-violationf who "~s has no ~a for ~s" x what pattern)))
-      (let run ([pattern pattern] [depth 0])
-        (let ([n (string-length pattern)])
-          (let loop ([i 0])
-            (when (fx< i n)
-              (let ([c (string-ref pattern i)])
-                (if (not (char=? c #\%))
-                    (begin (put-char out c) (loop (fx+ i 1)))
-                    (let* ([d (read-directive who pattern (fx+ i 1))] [letter (directive-letter d)])
-                      (define (number v pad width) (put-padded out v pad width d))
-                      (define (year) (need (parts-year f) "date"))
-                      (define (hour) (need (parts-hour f) "time"))
-                      (define (iso-week)
-                        (iso-week-from-days (days-from-civil (year) (parts-month f) (parts-day f))))
-                      (cond
-                        [(directive-dot? d)
-                         (unless (char=? letter #\f) (assertion-violationf who "~s has an unknown directive" pattern))
-                         (let ([ns (need (parts-nanosecond f) "time")])
-                           (unless (and (fx= ns 0) (not (directive-width d)))
-                             (put-char out #\.)
-                             (put-string out (fraction-text ns (directive-width d)))))]
-                        [(expansion letter) => (lambda (e) (run e (fx+ depth 1)))]
-                        [else
-                         (case letter
-                           [(#\%) (put-char out #\%)]
-                           [(#\a) (put-text out (vector-ref day-names (fx- (need (parts-weekday f) "date") 1)) d)]
-                           [(#\A) (put-text out (vector-ref long-day-names (fx- (need (parts-weekday f) "date") 1)) d)]
-                           [(#\b #\h) (put-text out (vector-ref month-names (fx- (need (parts-month f) "date") 1)) d)]
-                           [(#\B) (put-text out (vector-ref long-month-names (fx- (need (parts-month f) "date") 1)) d)]
-                           [(#\C) (number (div (year) 100) #\0 2)]
-                           [(#\d) (number (need (parts-day f) "date") #\0 2)]
-                           [(#\e) (number (need (parts-day f) "date") #\space 2)]
-                           [(#\f) (put-string out (fraction-text (need (parts-nanosecond f) "time") (directive-width d)))]
-                           [(#\N) (put-string out (fraction-text (need (parts-nanosecond f) "time") (or (directive-width d) 9)))]
-                           [(#\G) (number (let-values ([(y w) (iso-week)]) y) #\0 4)]
-                           [(#\g) (number (let-values ([(y w) (iso-week)]) (mod y 100)) #\0 2)]
-                           [(#\H) (number (hour) #\0 2)]
-                           [(#\I) (number (let ([h (fxmodulo (hour) 12)]) (if (fx= h 0) 12 h)) #\0 2)]
-                           [(#\j) (number (need (parts-day-of-year f) "date") #\0 3)]
-                           [(#\k) (number (hour) #\space 2)]
-                           [(#\l) (number (let ([h (fxmodulo (hour) 12)]) (if (fx= h 0) 12 h)) #\space 2)]
-                           [(#\M) (number (need (parts-minute f) "time") #\0 2)]
-                           [(#\m) (number (need (parts-month f) "date") #\0 2)]
-                           [(#\n) (put-char out #\newline)]
-                           [(#\t) (put-char out #\tab)]
-                           [(#\p) (put-text out (if (fx< (hour) 12) "AM" "PM") d)]
-                           [(#\P) (put-text out (if (fx< (hour) 12) "am" "pm") d)]
-                           [(#\Q) (put-string out (or (parts-zone-name f)
-                                                      (offset-text (need (parts-offset f) "zone")
-                                                        (if (fx= (directive-colons d) 0) 0 1))))]
-                           [(#\q) (number (fx+ (fxquotient (fx- (need (parts-month f) "date") 1) 3) 1) #\0 1)]
-                           [(#\S) (number (need (parts-second f) "time") #\0 2)]
-                           [(#\s) (number (need (parts-epoch-seconds f) "instant") #\0 1)]
-                           [(#\U) (number (week-number (need (parts-day-of-year f) "date") (parts-weekday f) 7) #\0 2)]
-                           [(#\u) (number (need (parts-weekday f) "date") #\0 1)]
-                           [(#\V) (number (let-values ([(y w) (iso-week)]) w) #\0 2)]
-                           [(#\W) (number (week-number (need (parts-day-of-year f) "date") (parts-weekday f) 1) #\0 2)]
-                           [(#\w) (number (fxmodulo (need (parts-weekday f) "date") 7) #\0 1)]
-                           [(#\Y) (number (year) #\0 4)]
-                           [(#\y) (number (mod (year) 100) #\0 2)]
-                           [(#\Z) (put-text out (need (parts-abbreviation f) "zone") d)]
-                           [(#\z) (put-string out (offset-text (need (parts-offset f) "offset") (directive-colons d)))]
-                           [else (assertion-violationf who "~s has an unknown directive %~a" pattern letter)])])
-                      (loop (directive-end d)))))))))
+      (let ([n (string-length pattern)])
+        (let loop ([i 0])
+          (when (fx< i n)
+            (let ([c (string-ref pattern i)])
+              (if (not (char=? c #\%))
+                  (begin (put-char out c) (loop (fx+ i 1)))
+                  (let* ([d (read-directive who pattern (fx+ i 1))] [letter (directive-letter d)])
+                    (define (number v pad width) (put-padded out v pad width d))
+                    (define (year) (need (parts-year f) "date"))
+                    (define (hour) (need (parts-hour f) "time"))
+                    (define (iso-week)
+                      (iso-week-from-days (days-from-civil (year) (parts-month f) (parts-day f))))
+                    (cond
+                      [(directive-dot? d)
+                       (unless (char=? letter #\f) (assertion-violationf who "~s has an unknown directive" pattern))
+                       (let ([ns (need (parts-nanosecond f) "time")] [precision (directive-precision d)])
+                         (unless (if precision (fx= precision 0) (fx= ns 0))
+                           (put-char out #\.)
+                           (put-string out (fraction-text ns precision))))]
+                      [(expansion letter)
+                       => (lambda (e)
+                            (let ([s (format-date-time e x)])
+                              (put-string out (if (eq? (directive-letter-case d) 'upper) (string-upcase s) s))))]
+                      [else
+                       (case letter
+                         [(#\%) (put-char out #\%)]
+                         [(#\a) (put-text out (vector-ref day-names (fx- (need (parts-weekday f) "date") 1)) d)]
+                         [(#\A) (put-text out (vector-ref long-day-names (fx- (need (parts-weekday f) "date") 1)) d)]
+                         [(#\b #\h) (put-text out (vector-ref month-names (fx- (need (parts-month f) "date") 1)) d)]
+                         [(#\B) (put-text out (vector-ref long-month-names (fx- (need (parts-month f) "date") 1)) d)]
+                         [(#\C) (number (quotient (year) 100) #\0 2)]
+                         [(#\d) (number (need (parts-day f) "date") #\0 2)]
+                         [(#\e) (number (need (parts-day f) "date") #\space 2)]
+                         [(#\f) (put-string out (fraction-text (need (parts-nanosecond f) "time") (directive-width d)))]
+                         [(#\N) (put-string out (fraction-text (need (parts-nanosecond f) "time") (or (directive-width d) 9)))]
+                         [(#\G) (number (let-values ([(y w) (iso-week)]) y) #\0 4)]
+                         [(#\g) (number (let-values ([(y w) (iso-week)]) (mod y 100)) #\0 2)]
+                         [(#\H) (number (hour) #\0 2)]
+                         [(#\I) (number (let ([h (fxmodulo (hour) 12)]) (if (fx= h 0) 12 h)) #\0 2)]
+                         [(#\j) (number (need (parts-day-of-year f) "date") #\0 3)]
+                         [(#\k) (number (hour) #\space 2)]
+                         [(#\l) (number (let ([h (fxmodulo (hour) 12)]) (if (fx= h 0) 12 h)) #\space 2)]
+                         [(#\M) (number (need (parts-minute f) "time") #\0 2)]
+                         [(#\m) (number (need (parts-month f) "date") #\0 2)]
+                         [(#\n) (put-char out #\newline)]
+                         [(#\t) (put-char out #\tab)]
+                         [(#\p) (put-text out (if (fx< (hour) 12) "AM" "PM") d)]
+                         [(#\P) (put-text out (if (fx< (hour) 12) "am" "pm") d)]
+                         [(#\Q) (put-string out (or (parts-zone-name f)
+                                                    (offset-text (need (parts-offset f) "zone")
+                                                      (if (fx= (directive-colons d) 0) 0 1))))]
+                         [(#\q) (number (fx+ (fxquotient (fx- (need (parts-month f) "date") 1) 3) 1) #\0 1)]
+                         [(#\S) (number (need (parts-second f) "time") #\0 2)]
+                         [(#\s) (number (need (parts-epoch-seconds f) "instant") #\0 1)]
+                         [(#\U) (number (week-number (need (parts-day-of-year f) "date") (parts-weekday f) 7) #\0 2)]
+                         [(#\u) (number (need (parts-weekday f) "date") #\0 1)]
+                         [(#\V) (number (let-values ([(y w) (iso-week)]) w) #\0 2)]
+                         [(#\W) (number (week-number (need (parts-day-of-year f) "date") (parts-weekday f) 1) #\0 2)]
+                         [(#\w) (number (fxmodulo (need (parts-weekday f) "date") 7) #\0 1)]
+                         [(#\Y) (number (year) #\0 4)]
+                         [(#\y) (number (mod (year) 100) #\0 2)]
+                         [(#\Z) (put-text out (need (parts-abbreviation f) "zone") d)]
+                         [(#\z) (put-string out (offset-text (need (parts-offset f) "offset") (directive-colons d)))]
+                         [else (assertion-violationf who "~s has an unknown directive %~a" pattern letter)])])
+                    (loop (directive-end d))))))))
       (get-output-string out)))
 
   (define-record-type parse-state
     (sealed #t)
     (fields (mutable year) (mutable century) (mutable short-year) (mutable month) (mutable day)
             (mutable day-of-year) (mutable weekday) (mutable week-year) (mutable short-week-year)
-            (mutable week) (mutable hour) (mutable pm?) (mutable minute) (mutable second)
-            (mutable nanosecond) (mutable offset) (mutable zone) (mutable epoch-seconds)))
+            (mutable iso-week) (mutable sunday-week) (mutable monday-week) (mutable hour) (mutable pm?)
+            (mutable minute) (mutable second) (mutable nanosecond) (mutable offset) (mutable zone)
+            (mutable epoch-seconds)))
 
-  (define (new-parse-state) (make-parse-state #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
+  (define (new-parse-state)
+    (make-parse-state #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
 
-  ;; Reads the text against the pattern; numbers may have fewer digits
-  ;; than their width and leading spaces, a width given in the pattern is
-  ;; the most digits read, and names, full or abbreviated as POSIX allows,
-  ;; match in any case. Returns the value the fields make, or #f.
+  ;; Reads the text against the pattern as POSIX's strptime and jiff do:
+  ;; white space in the pattern matches any run of it, including none; a
+  ;; number may follow white space and have fewer digits than its
+  ;; directive's, and a width above that allows more; names, full or
+  ;; abbreviated, match in any case. Returns the value the fields make, or
+  ;; #f.
   (define (parse-date-time pattern text)
     (define who 'parse-date-time)
     (unless (string? pattern) (assertion-violationf who "~s is not a string" pattern))
     (unless (string? text) (assertion-violationf who "~s is not a string" text))
-    (let ([st (new-parse-state)] [tn (string-length text)] [width #f])
-      (define (skip-spaces j) (if (and (fx< j tn) (char=? (string-ref text j) #\space)) (skip-spaces (fx+ j 1)) j))
+    (let ([st (new-parse-state)] [tn (string-length text)])
+      (define (text-char j) (and (fx< j tn) (string-ref text j)))
+      (define (skip-white j) (if (and (fx< j tn) (char-whitespace? (string-ref text j))) (skip-white (fx+ j 1)) j))
       (define (unsigned j most)
         (let loop ([k j] [v 0])
-          (if (and (fx< k tn) (fx< (fx- k j) most) (char<=? #\0 (string-ref text k) #\9))
-              (loop (fx+ k 1) (+ (* v 10) (fx- (char->integer (string-ref text k)) 48)))
-              (values (and (fx> k j) v) k))))
+          (let ([c (text-char k)])
+            (if (and c (fx< (fx- k j) most) (char<=? #\0 c #\9))
+                (loop (fx+ k 1) (+ (* v 10) (fx- (char->integer c) 48)))
+                (values (and (fx> k j) v) k)))))
       (define (signed j most)
-        (if (and (fx< j tn) (memv (string-ref text j) '(#\+ #\-)))
-            (let-values ([(v k) (unsigned (fx+ j 1) most)])
-              (values (and v (if (char=? (string-ref text j) #\-) (- v) v)) k))
-            (unsigned j most)))
+        (let ([c (text-char j)])
+          (if (memv c '(#\+ #\-))
+              (let-values ([(v k) (unsigned (fx+ j 1) most)])
+                (values (and v (if (char=? c #\-) (- v) v)) k))
+              (unsigned j most))))
+      (define (digits-for d most) (fxmax most (or (directive-width d) 0)))
+      (define (number! j d most setter low high)
+        (let-values ([(v k) (unsigned (skip-white j) (digits-for d most))])
+          (and v (<= low v high) (begin (setter st v) k))))
+      (define (signed! j d most setter low high)
+        (let-values ([(v k) (signed (skip-white j) (digits-for d most))])
+          (and v (<= low v high) (begin (setter st v) k))))
       (define (names j long short)
         (let loop ([k 0])
           (and (fx< k (vector-length long))
@@ -238,154 +269,150 @@
                    [(try (vector-ref long k)) => (lambda (end) (cons k end))]
                    [(try (vector-ref short k)) => (lambda (end) (cons k end))]
                    [else (loop (fx+ k 1))])))))
+      (define (two k)
+        (let ([a (text-char k)] [b (text-char (fx+ k 1))])
+          (and a b (char<=? #\0 a #\9) (char<=? #\0 b #\9)
+               (fx+ (fx* 10 (fx- (char->integer a) 48)) (fx- (char->integer b) 48)))))
+      (define (offset-part k colon?)
+        (if colon?
+            (let ([v (and (eqv? (text-char k) #\:) (two (fx+ k 1)))]) (values v (if v (fx+ k 3) k)))
+            (let ([v (two k)]) (values v (if v (fx+ k 2) k)))))
+      ;; Z, or a sign and hours, then minutes and seconds as %z, %:z, %::z
+      ;; and %:::z write them.
       (define (offset j colons)
-        (cond
-          [(and (fx< j tn) (memv (string-ref text j) '(#\Z #\z))) (cons 0 (fx+ j 1))]
-          [(and (fx< j tn) (memv (string-ref text j) '(#\+ #\-)))
-           (let* ([sign (if (char=? (string-ref text j) #\-) -1 1)]
-                  [two (lambda (k) (and (fx<= (fx+ k 2) tn)
-                                        (char<=? #\0 (string-ref text k) #\9) (char<=? #\0 (string-ref text (fx+ k 1)) #\9)
-                                        (fx+ (fx* 10 (fx- (char->integer (string-ref text k)) 48))
-                                             (fx- (char->integer (string-ref text (fx+ k 1))) 48))))]
-                  [colon? (lambda (k) (and (fx< k tn) (char=? (string-ref text k) #\:)))]
-                  [h (two (fx+ j 1))])
-             (and h (fx<= h 23)
-                  (let*-values ([(sep) (if (fx= colons 0) 0 1)]
-                                [(m k) (let ([k (fx+ j 3)])
-                                         (cond
-                                           [(and (fx= sep 1) (colon? k) (two (fx+ k 1))) => (lambda (m) (values m (fx+ k 3)))]
-                                           [(and (fx= sep 0) (two k)) => (lambda (m) (values m (fx+ k 2)))]
-                                           [else (values #f k)]))]
-                                [(s k) (if m
-                                           (cond
-                                             [(and (fx= sep 1) (colon? k) (two (fx+ k 1))) => (lambda (s) (values s (fx+ k 3)))]
-                                             [(and (fx= sep 0) (two k)) => (lambda (s) (values s (fx+ k 2)))]
-                                             [else (values 0 k)])
-                                           (values 0 k))])
-                    (and (or m (fx= colons 3) (fx= colons 0))
-                         (not (and (fx= colons 2) (fx= k (fx+ j 6))))
-                         (fx<= (or m 0) 59) (fx<= s 59)
-                         (cons (* sign (+ (* h 3600) (* (or m 0) 60) s)) k)))))]
-          [else #f]))
+        (let ([c (text-char j)])
+          (cond
+            [(memv c '(#\Z #\z)) (cons 0 (fx+ j 1))]
+            [(memv c '(#\+ #\-))
+             (let ([h (two (fx+ j 1))] [colon? (fx> colons 0)])
+               (and h (fx<= h 23)
+                    (let*-values ([(m k) (offset-part (fx+ j 3) colon?)]
+                                  [(s k) (if m (offset-part k colon?) (values #f k))])
+                      (and (or m (fx= colons 3))
+                           (or s (not (fx= colons 2)))
+                           (fx<= (or m 0) 59) (fx<= (or s 0) 59)
+                           (cons (* (if (char=? c #\-) -1 1) (+ (* h 3600) (* (or m 0) 60) (or s 0))) k)))))]
+            [else #f])))
       (define (zone-name j)
         (let loop ([k j])
-          (if (and (fx< k tn) (let ([c (string-ref text k)])
-                                (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\/ #\+ #\- #\.)))))
-              (loop (fx+ k 1))
-              (and (fx> k j) (cons (substring text j k) k)))))
-      (define (set-number! j most setter low high)
-        (let-values ([(v k) (unsigned (skip-spaces j) (or width most))])
-          (and v (<= low v high) (begin (setter st v) k))))
+          (let ([c (text-char k)])
+            (if (and c (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\/ #\+ #\- #\.))))
+                (loop (fx+ k 1))
+                (and (fx> k j) (cons (substring text j k) k))))))
+      (define (fraction! j)
+        (let-values ([(v k) (unsigned j 9)])
+          (and v (begin (parse-state-nanosecond-set! st (* v (expt 10 (fx- 9 (fx- k j))))) k))))
+      (define (directive j d)
+        (case (directive-letter d)
+          [(#\%) (and (eqv? (text-char j) #\%) (fx+ j 1))]
+          [(#\a #\A)
+           (let ([m (names j long-day-names day-names)])
+             (and m (begin (parse-state-weekday-set! st (fx+ (car m) 1)) (cdr m))))]
+          [(#\b #\B #\h)
+           (let ([m (names j long-month-names month-names)])
+             (and m (begin (parse-state-month-set! st (fx+ (car m) 1)) (cdr m))))]
+          [(#\C) (signed! j d 2 parse-state-century-set! -99 99)]
+          [(#\d #\e) (number! j d 2 parse-state-day-set! 1 31)]
+          [(#\f #\N) (fraction! j)]
+          [(#\G) (signed! j d 4 parse-state-week-year-set! -271821 275760)]
+          [(#\g) (number! j d 2 parse-state-short-week-year-set! 0 99)]
+          [(#\H #\k) (number! j d 2 parse-state-hour-set! 0 23)]
+          [(#\I #\l) (number! j d 2 parse-state-hour-set! 1 12)]
+          [(#\j) (number! j d 3 parse-state-day-of-year-set! 1 366)]
+          [(#\M) (number! j d 2 parse-state-minute-set! 0 59)]
+          [(#\m) (number! j d 2 parse-state-month-set! 1 12)]
+          [(#\n #\t) (skip-white j)]
+          [(#\p #\P)
+           (let ([m (names j '#("am" "pm") '#("am" "pm"))])
+             (and m (begin (parse-state-pm?-set! st (if (fx= (car m) 0) 'am 'pm)) (cdr m))))]
+          [(#\Q)
+           (let ([m (or (offset j (if (fx= (directive-colons d) 0) 0 1)) (zone-name j))])
+             (and m (begin (if (string? (car m))
+                               (parse-state-zone-set! st (car m))
+                               (parse-state-offset-set! st (car m)))
+                           (cdr m))))]
+          [(#\S) (number! j d 2 parse-state-second-set! 0 60)]
+          [(#\s) (signed! j d 15 parse-state-epoch-seconds-set! (- max-instant-seconds) max-instant-seconds)]
+          [(#\U) (number! j d 2 parse-state-sunday-week-set! 0 53)]
+          [(#\u) (number! j d 1 parse-state-weekday-set! 1 7)]
+          [(#\V) (number! j d 2 parse-state-iso-week-set! 1 53)]
+          [(#\W) (number! j d 2 parse-state-monday-week-set! 0 53)]
+          [(#\w)
+           (let-values ([(v k) (unsigned (skip-white j) 1)])
+             (and v (fx<= v 6) (begin (parse-state-weekday-set! st (if (fx= v 0) 7 v)) k)))]
+          [(#\Y) (signed! j d 4 parse-state-year-set! -271821 275760)]
+          [(#\y) (number! j d 2 parse-state-short-year-set! 0 99)]
+          [(#\z)
+           (let ([m (offset j (directive-colons d))])
+             (and m (begin (parse-state-offset-set! st (car m)) (cdr m))))]
+          [(#\Z #\q)
+           (assertion-violationf who "%~a in ~s cannot be parsed" (directive-letter d) pattern)]
+          [else (assertion-violationf who "~s has an unknown directive %~a" pattern (directive-letter d))]))
       (let ([end
              (let run ([pattern pattern] [j 0])
-        (let ([n (string-length pattern)])
-          (let loop ([i 0] [j j])
-            (cond
-              [(not j) #f]
-              [(fx= i n) j]
-              [(not (char=? (string-ref pattern i) #\%))
-               (loop (fx+ i 1) (and (fx< j tn) (char=? (string-ref text j) (string-ref pattern i)) (fx+ j 1)))]
-              [else
-               (let* ([d (read-directive who pattern (fx+ i 1))] [letter (directive-letter d)] [next (directive-end d)])
-                 (set! width (directive-width d))
-                 (cond
-                   [(directive-dot? d)
-                    (unless (char=? letter #\f) (assertion-violationf who "~s has an unknown directive" pattern))
-                    (loop next
-                      (if (and (fx< j tn) (char=? (string-ref text j) #\.))
-                          (let-values ([(v k) (unsigned (fx+ j 1) 9)])
-                            (and v (begin (parse-state-nanosecond-set! st (* v (expt 10 (fx- 9 (fx- k (fx+ j 1)))))) k)))
-                          j))]
-                   [(expansion letter) => (lambda (e) (loop next (run e j)))]
-                   [else
-                    (loop next
-                      (case letter
-                        [(#\%) (and (fx< j tn) (char=? (string-ref text j) #\%) (fx+ j 1))]
-                        [(#\a #\A)
-                         (let ([m (names j long-day-names day-names)])
-                           (and m (begin (parse-state-weekday-set! st (fx+ (car m) 1)) (cdr m))))]
-                        [(#\b #\B #\h)
-                         (let ([m (names j long-month-names month-names)])
-                           (and m (begin (parse-state-month-set! st (fx+ (car m) 1)) (cdr m))))]
-                        [(#\C) (set-number! j 2 parse-state-century-set! 0 99)]
-                        [(#\d #\e) (set-number! j 2 parse-state-day-set! 1 31)]
-                        [(#\f #\N)
-                         (let-values ([(v k) (unsigned j 9)])
-                           (and v (begin (parse-state-nanosecond-set! st (* v (expt 10 (fx- 9 (fx- k j))))) k)))]
-                        [(#\G)
-                         (let-values ([(v k) (signed (skip-spaces j) 6)])
-                           (and v (begin (parse-state-week-year-set! st v) k)))]
-                        [(#\g) (set-number! j 2 parse-state-short-week-year-set! 0 99)]
-                        [(#\H #\k) (set-number! j 2 parse-state-hour-set! 0 23)]
-                        [(#\I #\l) (set-number! j 2 parse-state-hour-set! 1 12)]
-                        [(#\j) (set-number! j 3 parse-state-day-of-year-set! 1 366)]
-                        [(#\M) (set-number! j 2 parse-state-minute-set! 0 59)]
-                        [(#\m) (set-number! j 2 parse-state-month-set! 1 12)]
-                        [(#\n #\t)
-                         (let skip ([k j])
-                           (if (and (fx< k tn) (char-whitespace? (string-ref text k))) (skip (fx+ k 1)) k))]
-                        [(#\p #\P)
-                         (and (fx<= (fx+ j 2) tn)
-                              (let ([s (string-downcase (substring text j (fx+ j 2)))])
-                                (cond
-                                  [(string=? s "am") (parse-state-pm?-set! st 'am) (fx+ j 2)]
-                                  [(string=? s "pm") (parse-state-pm?-set! st 'pm) (fx+ j 2)]
-                                  [else #f])))]
-                        [(#\Q)
-                         (let ([m (or (offset j 1) (zone-name j))])
-                           (and m (begin (if (string? (car m))
-                                             (parse-state-zone-set! st (car m))
-                                             (parse-state-offset-set! st (car m)))
-                                         (cdr m))))]
-                        [(#\S) (set-number! j 2 parse-state-second-set! 0 60)]
-                        [(#\s)
-                         (let-values ([(v k) (signed j 15)])
-                           (and v (begin (parse-state-epoch-seconds-set! st v) k)))]
-                        [(#\u) (set-number! j 1 parse-state-weekday-set! 1 7)]
-                        [(#\w)
-                         (let-values ([(v k) (unsigned j 1)])
-                           (and v (fx<= v 6) (begin (parse-state-weekday-set! st (if (fx= v 0) 7 v)) k)))]
-                        [(#\V) (set-number! j 2 parse-state-week-set! 1 53)]
-                        [(#\Y)
-                         (let-values ([(v k) (let ([j (skip-spaces j)])
-                                               (if (and (fx< j tn) (memv (string-ref text j) '(#\+ #\-)))
-                                                   (signed j 6)
-                                                   (unsigned j 4)))])
-                           (and v (begin (parse-state-year-set! st v) k)))]
-                        [(#\y) (set-number! j 2 parse-state-short-year-set! 0 99)]
-                        [(#\z)
-                         (let ([m (offset j (directive-colons d))])
-                           (and m (begin (parse-state-offset-set! st (car m)) (cdr m))))]
-                        [(#\Z #\U #\W #\q)
-                         (assertion-violationf who "%~a in ~s cannot be parsed" letter pattern)]
-                        [else (assertion-violationf who "~s has an unknown directive %~a" pattern letter)]))]))]))))])
+               (let ([n (string-length pattern)])
+                 (let loop ([i 0] [j j])
+                   (cond
+                     [(not j) #f]
+                     [(fx= i n) j]
+                     [(char-whitespace? (string-ref pattern i)) (loop (fx+ i 1) (skip-white j))]
+                     [(not (char=? (string-ref pattern i) #\%))
+                      (loop (fx+ i 1) (and (eqv? (text-char j) (string-ref pattern i)) (fx+ j 1)))]
+                     [else
+                      (let* ([d (read-directive who pattern (fx+ i 1))] [next (directive-end d)])
+                        (cond
+                          [(directive-dot? d)
+                           (unless (char=? (directive-letter d) #\f)
+                             (assertion-violationf who "~s has an unknown directive" pattern))
+                           (loop next (if (eqv? (text-char j) #\.) (fraction! (fx+ j 1)) j))]
+                          [(expansion (directive-letter d)) => (lambda (e) (loop next (run e j)))]
+                          [else (loop next (directive j d))]))]))))])
         (and end (fx= end tn) (resolve who st)))))
 
   ;; POSIX's rule for two-digit years: 69 to 99 are 1969 to 1999, 00 to 68
   ;; are 2000 to 2068.
   (define (full-year century short)
     (cond
-      [century (+ (* century 100) (or short 0))]
+      [century (+ (* century 100) (if (negative? century) (- (or short 0)) (or short 0)))]
       [(fx< short 69) (fx+ short 2000)]
       [else (fx+ short 1900)]))
+
+  ;; The day a week number of %U (from Sunday) or %W (from Monday) and a
+  ;; weekday give, or #f when that day is not in the year.
+  (define (days-from-week-number year week weekday first-weekday)
+    (let* ([january-1 (days-from-civil year 1 1)]
+           [offset (lambda (wd) (fxmodulo (fx- wd first-weekday) 7))]
+           [first-week-start (fx+ january-1 (fxmodulo (fx- 7 (offset (weekday-from-days january-1))) 7))]
+           [days (fx+ first-week-start (fx+ (fx* 7 (fx- week 1)) (offset weekday)))])
+      (and (fx<= january-1 days (fx+ january-1 (fx- (days-in-year year) 1))) days)))
 
   (define (resolve who st)
     (let* ([year (or (parse-state-year st)
                      (and (or (parse-state-short-year st) (parse-state-century st))
                           (full-year (parse-state-century st) (parse-state-short-year st))))]
+           [year (and year (<= -271821 year 275760) year)]
            [week-year (or (parse-state-week-year st)
                           (and (parse-state-short-week-year st) (full-year #f (parse-state-short-week-year st))))]
+           [weekday (parse-state-weekday st)]
            [days (cond
                    [(and year (parse-state-month st) (parse-state-day st))
-                    (and (fx<= -271821 year 275760)
-                         (fx<= (parse-state-day st) (days-in-month year (parse-state-month st)))
+                    (and (fx<= (parse-state-day st) (days-in-month year (parse-state-month st)))
                          (days-from-civil year (parse-state-month st) (parse-state-day st)))]
                    [(and year (parse-state-day-of-year st))
-                    (and (fx<= -271821 year 275760) (fx<= (parse-state-day-of-year st) (days-in-year year))
+                    (and (fx<= (parse-state-day-of-year st) (days-in-year year))
                          (fx+ (days-from-civil year 1 1) (fx- (parse-state-day-of-year st) 1)))]
-                   [(and week-year (parse-state-week st) (parse-state-weekday st))
-                    (and (fx<= -271821 week-year 275760) (fx<= (parse-state-week st) (weeks-in-iso-year week-year))
-                         (days-from-iso-week week-year (parse-state-week st) (parse-state-weekday st)))]
+                   [(and week-year (parse-state-iso-week st) weekday)
+                    (and (fx<= (parse-state-iso-week st) (weeks-in-iso-year week-year))
+                         (days-from-iso-week week-year (parse-state-iso-week st) weekday))]
+                   [(and year (parse-state-sunday-week st) weekday)
+                    (days-from-week-number year (parse-state-sunday-week st) weekday 7)]
+                   [(and year (parse-state-monday-week st) weekday)
+                    (days-from-week-number year (parse-state-monday-week st) weekday 1)]
+                   [(or (parse-state-year st) (parse-state-century st) (parse-state-short-year st)
+                        (parse-state-week-year st) (parse-state-short-week-year st) (parse-state-month st)
+                        (parse-state-day st) (parse-state-day-of-year st) (parse-state-iso-week st)
+                        (parse-state-sunday-week st) (parse-state-monday-week st) weekday)
+                    #f]
                    [else 'none])]
            [hour (let ([h (parse-state-hour st)])
                    (case (parse-state-pm? st)
@@ -399,20 +426,17 @@
                          (or (parse-state-nanosecond st) 0)))])
       (cond
         [(not days) #f]
-        [(and (eq? days 'none) (or year (parse-state-month st) (parse-state-day st) (parse-state-day-of-year st)
-                                  (parse-state-week st)))
-         #f]
         [(and (number? days) (not (days-in-range? days))) #f]
-        [(and (number? days) (parse-state-weekday st) (not (fx= (parse-state-weekday st) (weekday-from-days days)))) #f]
+        [(and (number? days) weekday (not (fx= weekday (weekday-from-days days)))) #f]
         [(and (not hour) (or (parse-state-minute st) (parse-state-second st) (parse-state-nanosecond st))) #f]
+        [(and (not (parse-state-minute st)) (parse-state-second st)) #f]
         [(parse-state-epoch-seconds st)
          => (lambda (seconds)
-              (and (instant-in-range? seconds 0)
-                   (let ([i (%make-instant seconds 0)])
-                     (cond
-                       [(parse-state-zone st) (instant->zoned-date-time i (time-zone (parse-state-zone st)))]
-                       [(parse-state-offset st) (instant->zoned-date-time i (offset-zone (parse-state-offset st)))]
-                       [else i]))))]
+              (let ([i (%make-instant seconds 0)])
+                (cond
+                  [(parse-state-zone st) (instant->zoned-date-time i (time-zone (parse-state-zone st)))]
+                  [(parse-state-offset st) (instant->zoned-date-time i (offset-zone (parse-state-offset st)))]
+                  [else i])))]
         [(or (parse-state-zone st) (parse-state-offset st))
          (and (number? days) time
               (let* ([wall (+ (* days 86400) (quotient time 1000000000))] [ns (remainder time 1000000000)]
