@@ -194,3 +194,23 @@
   (over-inputs rfc3339-count (lambda (i) (string-length (zoned-date-time->rfc5322 (vector-ref parsed i))))))
 (measure "Pattern format, %Y-%m-%d %H:%M:%S %z" rfc3339-count 20
   (over-inputs rfc3339-count (lambda (i) (string-length (format-date-time "%Y-%m-%d %H:%M:%S %z" (vector-ref parsed i))))))
+
+(define zoned-pairs
+  (let ([v (make-vector 10000)])
+    (do ([i 0 (fx+ i 1)]) ((fx= i 10000) v)
+      (vector-set! v i
+        (cons (instant->zoned-date-time (make-instant (fxvector-ref recent i) 0) new-york)
+              (instant->zoned-date-time (make-instant (fxvector-ref recent (fx+ i 10000)) 0) new-york))))))
+(define day-rounding (rounding [largest day] [smallest minute]))
+(measure "Zoned until, New York, largest day, settings made once" 10000 5
+  (over-inputs 10000
+    (lambda (i) (span-days (zoned-date-time-until (car (vector-ref zoned-pairs i)) (cdr (vector-ref zoned-pairs i)) day-rounding)))))
+(measure "Zoned until, New York, largest day, settings made each call" 10000 5
+  (over-inputs 10000
+    (lambda (i)
+      (span-days (zoned-date-time-until (car (vector-ref zoned-pairs i)) (cdr (vector-ref zoned-pairs i))
+                   (rounding [largest day] [smallest minute]))))))
+(let ([times (vector-map (lambda (p) (zoned-date-time->plain-date-time (car p))) zoned-pairs)]
+      [quarter-hour (rounding [smallest minute] [increment 15])])
+  (measure "Plain date-time round to 15 minutes" 10000 20
+    (over-inputs 10000 (lambda (i) (plain-date-time-minute (plain-date-time-round (vector-ref times i) quarter-hour))))))
