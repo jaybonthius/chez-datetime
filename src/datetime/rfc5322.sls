@@ -93,7 +93,7 @@
       (define (two-digits i k)
         (let-values ([(v j) (number s i 2)])
           (and v (fx= j (fx+ i 2)) (k v j))))
-      (define (time i k)
+      (define (clock i k)
         (two-digits i
           (lambda (hour i)
             (let ([i (skip-cfws s i)])
@@ -128,7 +128,7 @@
                                            [else #f]))]
                               [i (separated j)])
                           (and year i
-                               (time i
+                               (clock i
                                  (lambda (hour minute second i)
                                    (let ([i (separated i)])
                                      (and i
@@ -154,29 +154,29 @@
     (define who 'zoned-date-time->rfc5322)
     (check-zoned-date-time who z)
     (let* ([dt (zoned-date-time->plain-date-time z)]
-           [year (plain-date-time-year dt)]
-           [offset (zoned-date-time-offset z)])
+           [year (%plain-date-time-year dt)]
+           [offset (%zoned-date-time-offset z)])
       (unless (fx>= year 1900) (assertion-violationf who "~s is before 1900, which RFC 5322 cannot write" z))
       (unless (fx= (fxremainder offset 60) 0)
         (assertion-violationf who "~s has an offset in seconds, which RFC 5322 cannot write" z))
       (let* ([yl (let loop ([k 4] [p 10000]) (if (fx< year p) k (loop (fx+ k 1) (fx* p 10))))]
              [s (make-string (fx+ yl 27))]
-             [days (days-from-civil year (plain-date-time-month dt) (plain-date-time-day dt))]
+             [days (days-from-civil year (%plain-date-time-month dt) (%plain-date-time-day dt))]
              [a (fxquotient (fxabs offset) 60)])
         (string-copy! (vector-ref day-names (fx- (weekday-from-days days) 1)) 0 s 0 3)
         (string-copy! ", " 0 s 3 2)
-        (put-two-digits! s 5 (plain-date-time-day dt))
+        (put-two-digits! s 5 (%plain-date-time-day dt))
         (string-set! s 7 #\space)
-        (string-copy! (vector-ref month-names (fx- (plain-date-time-month dt) 1)) 0 s 8 3)
+        (string-copy! (vector-ref month-names (fx- (%plain-date-time-month dt) 1)) 0 s 8 3)
         (string-set! s 11 #\space)
         (put-digits! s 12 yl year)
         (let ([i (fx+ 12 yl)])
           (string-set! s i #\space)
-          (put-two-digits! s (fx+ i 1) (plain-date-time-hour dt))
+          (put-two-digits! s (fx+ i 1) (%plain-date-time-hour dt))
           (string-set! s (fx+ i 3) #\:)
-          (put-two-digits! s (fx+ i 4) (plain-date-time-minute dt))
+          (put-two-digits! s (fx+ i 4) (%plain-date-time-minute dt))
           (string-set! s (fx+ i 6) #\:)
-          (put-two-digits! s (fx+ i 7) (plain-date-time-second dt))
+          (put-two-digits! s (fx+ i 7) (%plain-date-time-second dt))
           (string-set! s (fx+ i 9) #\space)
           (string-set! s (fx+ i 10) (if (fx< offset 0) #\- #\+))
           (put-two-digits! s (fx+ i 11) (fxquotient a 60))
@@ -185,7 +185,7 @@
 
   (define (instant->http-date i)
     (check-instant 'instant->http-date i)
-    (let* ([seconds (instant-seconds i)]
+    (let* ([seconds (%instant-seconds i)]
            [days (fxdiv seconds 86400)]
            [secs (fxmod seconds 86400)])
       (let-values ([(year month day) (civil-from-days days)])

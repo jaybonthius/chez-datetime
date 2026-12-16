@@ -22,32 +22,30 @@
     (cond
       [(zoned-date-time? x)
        (let* ([dt (zoned-date-time->plain-date-time x)]
-              [zone (zoned-date-time-time-zone x)]
-              [i (zoned-date-time-instant x)])
-         (let-values ([(weekday doy) (date-fields (plain-date-time-year dt) (plain-date-time-month dt)
-                                       (plain-date-time-day dt))])
-           (make-parts (plain-date-time-year dt) (plain-date-time-month dt) (plain-date-time-day dt)
-             weekday doy (plain-date-time-hour dt) (plain-date-time-minute dt) (plain-date-time-second dt)
-             (plain-date-time-nanosecond dt) (zoned-date-time-offset x) (time-zone-name zone)
-             (time-zone-abbreviation zone i) (instant-seconds i))))]
+              [zone (%zoned-date-time-time-zone x)]
+              [i (%zoned-date-time-instant x)])
+         (let-values ([(weekday doy) (date-fields (%plain-date-time-year dt) (%plain-date-time-month dt)
+                                       (%plain-date-time-day dt))])
+           (make-parts (%plain-date-time-year dt) (%plain-date-time-month dt) (%plain-date-time-day dt)
+             weekday doy (%plain-date-time-hour dt) (%plain-date-time-minute dt) (%plain-date-time-second dt)
+             (%plain-date-time-nanosecond dt) (%zoned-date-time-offset x) (%time-zone-name zone)
+             (time-zone-abbreviation zone i) (%instant-seconds i))))]
       [(instant? x) (value->fields who (instant->zoned-date-time x (time-zone "UTC")))]
       [(plain-date-time? x)
-       (let-values ([(weekday doy) (date-fields (plain-date-time-year x) (plain-date-time-month x)
-                                     (plain-date-time-day x))])
-         (make-parts (plain-date-time-year x) (plain-date-time-month x) (plain-date-time-day x)
-           weekday doy (plain-date-time-hour x) (plain-date-time-minute x) (plain-date-time-second x)
-           (plain-date-time-nanosecond x) #f #f #f #f))]
+       (let-values ([(weekday doy) (date-fields (%plain-date-time-year x) (%plain-date-time-month x)
+                                     (%plain-date-time-day x))])
+         (make-parts (%plain-date-time-year x) (%plain-date-time-month x) (%plain-date-time-day x)
+           weekday doy (%plain-date-time-hour x) (%plain-date-time-minute x) (%plain-date-time-second x)
+           (%plain-date-time-nanosecond x) #f #f #f #f))]
       [(plain-date? x)
-       (let-values ([(weekday doy) (date-fields (plain-date-year x) (plain-date-month x) (plain-date-day x))])
-         (make-parts (plain-date-year x) (plain-date-month x) (plain-date-day x) weekday doy
+       (let-values ([(weekday doy) (date-fields (%plain-date-year x) (%plain-date-month x) (%plain-date-day x))])
+         (make-parts (%plain-date-year x) (%plain-date-month x) (%plain-date-day x) weekday doy
            #f #f #f #f #f #f #f #f))]
       [(plain-time? x)
-       (make-parts #f #f #f #f #f (plain-time-hour x) (plain-time-minute x) (plain-time-second x)
-         (plain-time-nanosecond x) #f #f #f #f)]
+       (make-parts #f #f #f #f #f (%plain-time-hour x) (%plain-time-minute x) (%plain-time-second x)
+         (%plain-time-nanosecond x) #f #f #f #f)]
       [else (assertion-violationf who "~s is not a date, time, date-time, zoned date-time or instant" x)]))
 
-  ;; A directive: flags, then a width, then colons, or a dot and a
-  ;; precision, then a letter.
   (define-record-type directive
     (sealed #t)
     (fields pad letter-case width colons dot? precision letter end))
@@ -290,8 +288,6 @@
         (if colon?
             (let ([v (and (eqv? (text-char k) #\:) (two (fx+ k 1)))]) (values v (if v (fx+ k 3) k)))
             (let ([v (two k)]) (values v (if v (fx+ k 2) k)))))
-      ;; Z, or a sign and hours, then minutes and seconds as %z, %:z, %::z
-      ;; and %:::z write them.
       (define (offset j colons)
         (let ([c (text-char j)])
           (cond
@@ -390,8 +386,6 @@
       [(fx< short 69) (fx+ short 2000)]
       [else (fx+ short 1900)]))
 
-  ;; The day a week number of %U (from Sunday) or %W (from Monday) and a
-  ;; weekday give, or #f when that day is not in the year.
   (define (days-from-week-number year week weekday first-weekday)
     (let* ([january-1 (days-from-civil year 1 1)]
            [offset (lambda (wd) (fxmodulo (fx- wd first-weekday) 7))]

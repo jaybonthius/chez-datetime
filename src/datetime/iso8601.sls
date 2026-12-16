@@ -112,7 +112,7 @@
       [(i digits)
        (check-instant 'instant->rfc3339 i)
        (check-digits 'instant->rfc3339 digits)
-       (date-time-string (instant-seconds i) (instant-nanosecond i) digits 'Z "")]))
+       (date-time-string (%instant-seconds i) (%instant-nanosecond i) digits 'Z "")]))
 
   (define zoned-date-time->rfc3339
     (case-lambda
@@ -120,8 +120,8 @@
       [(z digits)
        (check-zoned-date-time 'zoned-date-time->rfc3339 z)
        (check-digits 'zoned-date-time->rfc3339 digits)
-       (let ([i (zoned-date-time-instant z)] [offset (zoned-date-time-offset z)])
-         (date-time-string (fx+ (instant-seconds i) offset) (instant-nanosecond i) digits offset ""))]))
+       (let ([i (%zoned-date-time-instant z)] [offset (%zoned-date-time-offset z)])
+         (date-time-string (fx+ (%instant-seconds i) offset) (%instant-nanosecond i) digits offset ""))]))
 
   ;; Temporal rounds an offset to the minute when it writes one beside a
   ;; zone name; the name keeps the instant exact.
@@ -132,11 +132,11 @@
        (define who 'zoned-date-time->rfc9557)
        (check-zoned-date-time who z)
        (check-digits who digits)
-       (let ([i (zoned-date-time-instant z)]
-             [offset (zoned-date-time-offset z)]
-             [name (time-zone-name (zoned-date-time-time-zone z))])
+       (let ([i (%zoned-date-time-instant z)]
+             [offset (%zoned-date-time-offset z)]
+             [name (%time-zone-name (%zoned-date-time-time-zone z))])
          (unless name (assertion-violationf who "~s is in a zone with no name" z))
-         (date-time-string (fx+ (instant-seconds i) offset) (instant-nanosecond i) digits
+         (date-time-string (fx+ (%instant-seconds i) offset) (%instant-nanosecond i) digits
            (round-to-increment offset 60 'half-expand) (string-append "[" name "]")))]))
 
   ;; RFC 3339's date-time: four-digit years, T, t or a space, and Z, z or a
@@ -186,8 +186,6 @@
                 (let ([v (fx+ (fx* h 3600) (fx* m 60))]) (if (char=? c #\-) (fx- 0 v) v))))]
         [else #f])))
 
-  ;; What a Temporal string holds: a date, perhaps a time, an offset or Z,
-  ;; and a zone name from its annotation.
   (define-record-type parsed
     (sealed #t)
     (fields year month day time offset offset-seconds? z? zone-name iso-calendar?))
@@ -239,8 +237,8 @@
             (values y m d (fx+ i (if extended? 4 3))))
           (values #f #f #f i))))
 
-  ;; Hour, then minutes and seconds with colons throughout or none; only
-  ;; seconds take a fraction. The result is nanoseconds of the day.
+  ;; Temporal allows a fraction only on seconds, and colons throughout or
+  ;; not at all.
   (define (time-part s i)
     (let ([hour (digits-at s i 2)])
       (if (not (and hour (fx<= hour 23)))
@@ -271,7 +269,6 @@
                           (values (+ (* (fx+ (fx* hour 3600) (fx+ (fx* minute 60) (fxmin second 59))) 1000000000) ns) j)
                           (values #f i)))]))])))))
 
-  ;; Returns the offset in nanoseconds and whether it gave seconds, or #f.
   (define (offset-part s i sub-minute?)
     (let ([c (char-at s i)] [hour (digits-at s (fx+ i 1) 2)])
       (if (not (and (memv c '(#\+ #\-)) hour (fx<= hour 23)))
@@ -340,8 +337,6 @@
 
   ;; RFC 9557's suffixes: at most one zone, then keys and values. A critical
   ;; key this library does not know makes the string one it cannot read.
-  ;; Returns the zone name, or "" for none, and the calendar, or "" for
-  ;; none; or #f.
   (define (annotations s i)
     (let ([n (string-length s)])
       (let loop ([i i] [zone ""] [first? #t] [calendar #f] [calendar-critical? #f])
@@ -523,12 +518,12 @@
   (define plain-date->iso8601
     (lambda (d)
       (check-plain-date 'plain-date->iso8601 d)
-      (let* ([year (plain-date-year d)] [yl (year-length year)] [s (make-string (fx+ yl 6))])
+      (let* ([year (%plain-date-year d)] [yl (year-length year)] [s (make-string (fx+ yl 6))])
         (put-year! s 0 year)
         (string-set! s yl #\-)
-        (put-two-digits! s (fx+ yl 1) (plain-date-month d))
+        (put-two-digits! s (fx+ yl 1) (%plain-date-month d))
         (string-set! s (fx+ yl 3) #\-)
-        (put-two-digits! s (fx+ yl 4) (plain-date-day d))
+        (put-two-digits! s (fx+ yl 4) (%plain-date-day d))
         s)))
 
   (define plain-time->iso8601
@@ -537,12 +532,12 @@
       [(t digits)
        (check-plain-time 'plain-time->iso8601 t)
        (check-digits 'plain-time->iso8601 digits)
-       (let* ([ns (plain-time-nanosecond t)] [fl (fraction-length ns digits)] [s (make-string (fx+ 8 fl))])
-         (put-two-digits! s 0 (plain-time-hour t))
+       (let* ([ns (%plain-time-nanosecond t)] [fl (fraction-length ns digits)] [s (make-string (fx+ 8 fl))])
+         (put-two-digits! s 0 (%plain-time-hour t))
          (string-set! s 2 #\:)
-         (put-two-digits! s 3 (plain-time-minute t))
+         (put-two-digits! s 3 (%plain-time-minute t))
          (string-set! s 5 #\:)
-         (put-two-digits! s 6 (plain-time-second t))
+         (put-two-digits! s 6 (%plain-time-second t))
          (put-fraction! s 8 ns fl)
          s)]))
 
@@ -552,7 +547,7 @@
       [(dt digits)
        (check-plain-date-time 'plain-date-time->iso8601 dt)
        (check-digits 'plain-date-time->iso8601 digits)
-       (date-time-string (plain-date-time-wall-seconds dt) (plain-date-time-nanosecond dt) digits #f "")]))
+       (date-time-string (plain-date-time-wall-seconds dt) (%plain-date-time-nanosecond dt) digits #f "")]))
 
   ;; Temporal's TemporalDurationToString: the sub-second fields join the
   ;; seconds as a fraction.
@@ -562,18 +557,18 @@
       (define (part n designator) (unless (zero? n) (put-string out (number->string (abs n))) (put-char out designator)))
       (when (fx< (span-sign s) 0) (put-char out #\-))
       (put-char out #\P)
-      (part (span-years s) #\Y)
-      (part (span-months s) #\M)
-      (part (span-weeks s) #\W)
-      (part (span-days s) #\D)
-      (let* ([seconds-ns (abs (+ (* (span-seconds s) 1000000000) (* (span-milliseconds s) 1000000)
-                                 (* (span-microseconds s) 1000) (span-nanoseconds s)))]
+      (part (%span-years s) #\Y)
+      (part (%span-months s) #\M)
+      (part (%span-weeks s) #\W)
+      (part (%span-days s) #\D)
+      (let* ([seconds-ns (abs (+ (* (%span-seconds s) 1000000000) (* (%span-milliseconds s) 1000000)
+                                 (* (%span-microseconds s) 1000) (%span-nanoseconds s)))]
              [write-seconds? (or (not (zero? seconds-ns))
                                  (memq (span-default-largest-unit s) '(second millisecond microsecond nanosecond)))])
-        (when (or (not (zero? (span-hours s))) (not (zero? (span-minutes s))) write-seconds?)
+        (when (or (not (zero? (%span-hours s))) (not (zero? (%span-minutes s))) write-seconds?)
           (put-char out #\T)
-          (part (span-hours s) #\H)
-          (part (span-minutes s) #\M)
+          (part (%span-hours s) #\H)
+          (part (%span-minutes s) #\M)
           (when write-seconds?
             (let-values ([(whole ns) (div-and-mod seconds-ns 1000000000)])
               (put-string out (number->string whole))

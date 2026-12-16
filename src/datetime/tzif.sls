@@ -35,7 +35,7 @@
   (define (entry-offset z i)
     (fxvector-ref (zone-rules-type-offsets z) (fxvector-ref (zone-rules-types z) i)))
 
-  ;; The last index whose value is at or before t; entry 0 always is.
+  ;; Entry 0 is at or before every t, so the search needs no bounds check.
   (define (last-at-or-before v t)
     (let loop ([lo 0] [hi (fxvector-length v)])
       (if (fx= (fx- hi lo) 1)
@@ -98,7 +98,8 @@
                     table)])
       (fold-left (lambda (acc o) (if (memv o acc) acc (cons o acc))) '() all)))
 
-  ;; The first transition after second t that changes the offset.
+  ;; Transitions that keep the offset, as a change of abbreviation alone
+  ;; does, are not transitions to a caller.
   (define (zone-rules-next-transition z t)
     (let ([rule (zone-rules-rule z)])
       (if (zone-rules-rule-only? z)
@@ -110,7 +111,6 @@
                 [(fx= (entry-offset z j) (entry-offset z (fx- j 1))) (loop (fx+ j 1))]
                 [else (fxvector-ref times j)]))))))
 
-  ;; The last transition at or before second t that changes the offset.
   (define (zone-rules-previous-transition z t)
     (let ([rule (zone-rules-rule z)])
       (if (zone-rules-rule-only? z)
@@ -150,7 +150,6 @@
     (fx- (fx+ (fx* 86400 (rule-day-days (posix-rule-end-day rule) year)) (posix-rule-end-time rule))
          (posix-rule-dst-offset rule)))
 
-  ;; A year's two transitions as (time . type) pairs, in rule order.
   (define (rule-year rule year)
     (list (cons (rule-start rule year) (posix-rule-dst-type rule))
           (cons (rule-end rule year) (posix-rule-std-type rule))))

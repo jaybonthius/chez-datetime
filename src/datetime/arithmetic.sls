@@ -85,25 +85,25 @@
   (define (with-days d days) (make-internal (internal-years d) (internal-months d) (internal-weeks d) days (internal-time d)))
 
   (define (span->internal s)
-    (make-internal (span-years s) (span-months s) (span-weeks s) (span-days s)
-      (- (span-time-nanoseconds s) (* (span-days s) day-ns))))
+    (make-internal (%span-years s) (%span-months s) (%span-weeks s) (%span-days s)
+      (- (span-time-nanoseconds s) (* (%span-days s) day-ns))))
 
   (define (span->internal-24h s)
-    (make-internal (span-years s) (span-months s) (span-weeks s) 0 (span-time-nanoseconds s)))
+    (make-internal (%span-years s) (%span-months s) (%span-weeks s) 0 (span-time-nanoseconds s)))
 
   (define (duration->internal d) (make-internal 0 0 0 0 (duration->nanoseconds d)))
 
   (define (span-default-largest-unit s)
     (cond
-      [(not (zero? (span-years s))) 'year]
-      [(not (zero? (span-months s))) 'month]
-      [(not (zero? (span-weeks s))) 'week]
-      [(not (zero? (span-days s))) 'day]
-      [(not (zero? (span-hours s))) 'hour]
-      [(not (zero? (span-minutes s))) 'minute]
-      [(not (zero? (span-seconds s))) 'second]
-      [(not (zero? (span-milliseconds s))) 'millisecond]
-      [(not (zero? (span-microseconds s))) 'microsecond]
+      [(not (zero? (%span-years s))) 'year]
+      [(not (zero? (%span-months s))) 'month]
+      [(not (zero? (%span-weeks s))) 'week]
+      [(not (zero? (%span-days s))) 'day]
+      [(not (zero? (%span-hours s))) 'hour]
+      [(not (zero? (%span-minutes s))) 'minute]
+      [(not (zero? (%span-seconds s))) 'second]
+      [(not (zero? (%span-milliseconds s))) 'millisecond]
+      [(not (zero? (%span-microseconds s))) 'microsecond]
       [else 'nanosecond]))
 
   (define (checked-span who years months weeks days hours minutes seconds milliseconds microseconds nanoseconds)
@@ -140,9 +140,9 @@
           (* s milliseconds) (* s microseconds) (* s nanoseconds)))))
 
   (define (negate-span s)
-    (%make-span (- (span-years s)) (- (span-months s)) (- (span-weeks s)) (- (span-days s))
-      (- (span-hours s)) (- (span-minutes s)) (- (span-seconds s)) (- (span-milliseconds s))
-      (- (span-microseconds s)) (- (span-nanoseconds s))))
+    (%make-span (- (%span-years s)) (- (%span-months s)) (- (%span-weeks s)) (- (%span-days s))
+      (- (%span-hours s)) (- (%span-minutes s)) (- (%span-seconds s)) (- (%span-milliseconds s))
+      (- (%span-microseconds s)) (- (%span-nanoseconds s))))
 
   (define (span-negate s) (check-span 'span-negate s) (negate-span s))
   (define (span-abs s) (check-span 'span-abs s) (if (fx< (span-sign s) 0) (negate-span s) s))
@@ -155,7 +155,7 @@
         (let ([cycles (div (- year 2000) 400)])
           (+ (days-from-civil (- year (* 400 cycles)) month day) (* cycles 146097)))))
 
-  (define (date-days d) (days-from-civil (plain-date-year d) (plain-date-month d) (plain-date-day d)))
+  (define (date-days d) (days-from-civil (%plain-date-year d) (%plain-date-month d) (%plain-date-day d)))
 
   (define (date-plus-days who d days)
     (let ([n (+ (date-days d) days)])
@@ -165,10 +165,10 @@
   ;; Temporal's ISO CalendarDateAdd with overflow constrained: years and
   ;; months move the date, clamped to the month's end, then weeks and days.
   (define (add-date who d years months weeks days)
-    (let* ([month0 (+ (plain-date-month d) months -1)]
-           [year (+ (plain-date-year d) years (div month0 12))]
+    (let* ([month0 (+ (%plain-date-month d) months -1)]
+           [year (+ (%plain-date-year d) years (div month0 12))]
            [month (+ (mod month0 12) 1)]
-           [day (min (plain-date-day d) (days-in-month (if (fixnum? year) year (mod year 400)) month))]
+           [day (min (%plain-date-day d) (days-in-month (if (fixnum? year) year (mod year 400)) month))]
            [n (+ (days-from-any-civil year month day) (* 7 weeks) days)])
       (unless (days-in-range? n) (raise-datetime-error who "date out of range"))
       (days->plain-date n)))
@@ -178,17 +178,17 @@
 
   (define (surpasses? s year month day target)
     (cond
-      [(not (= year (plain-date-year target))) (positive? (* s (- year (plain-date-year target))))]
-      [(not (= month (plain-date-month target))) (positive? (* s (- month (plain-date-month target))))]
-      [(not (= day (plain-date-day target))) (positive? (* s (- day (plain-date-day target))))]
+      [(not (= year (%plain-date-year target))) (positive? (* s (- year (%plain-date-year target))))]
+      [(not (= month (%plain-date-month target))) (positive? (* s (- month (%plain-date-month target))))]
+      [(not (= day (%plain-date-day target))) (positive? (* s (- day (%plain-date-day target))))]
       [else #f]))
 
   (define (date-surpasses? s base years months target)
-    (let ([y0 (+ (plain-date-year base) years)])
-      (or (surpasses? s y0 (plain-date-month base) (plain-date-day base) target)
+    (let ([y0 (+ (%plain-date-year base) years)])
+      (or (surpasses? s y0 (%plain-date-month base) (%plain-date-day base) target)
           (and (not (zero? months))
-               (let ([m0 (+ (plain-date-month base) months -1)])
-                 (surpasses? s (+ y0 (div m0 12)) (+ (mod m0 12) 1) (plain-date-day base) target))))))
+               (let ([m0 (+ (%plain-date-month base) months -1)])
+                 (surpasses? s (+ y0 (div m0 12)) (+ (mod m0 12) 1) (%plain-date-day base) target))))))
 
   ;; Temporal's ISO CalendarDateUntil.
   (define (date-until one two largest)
@@ -197,7 +197,7 @@
           (values 0 0 0 0)
           (let-values ([(years months)
                         (if (memq largest '(year month))
-                            (let* ([years (let loop ([candidate (let ([c (- (plain-date-year two) (plain-date-year one))])
+                            (let* ([years (let loop ([candidate (let ([c (- (%plain-date-year two) (%plain-date-year one))])
                                                                   (if (zero? c) 0 (- c s)))]
                                                      [years 0])
                                             (if (date-surpasses? s one candidate 0 two)
@@ -209,10 +209,10 @@
                                                  (loop (+ candidate s) candidate)))])
                               (if (eq? largest 'month) (values 0 (+ months (* 12 years))) (values years months)))
                             (values 0 0))])
-            (let* ([m0 (+ (plain-date-month one) months -1)]
-                   [year (+ (plain-date-year one) years (div m0 12))]
+            (let* ([m0 (+ (%plain-date-month one) months -1)]
+                   [year (+ (%plain-date-year one) years (div m0 12))]
                    [month (+ (mod m0 12) 1)]
-                   [day (min (plain-date-day one) (days-in-month year month))]
+                   [day (min (%plain-date-day one) (days-in-month year month))]
                    [days (- (date-days two) (days-from-civil year month day))])
               (if (eq? largest 'week)
                   (values years months (quotient days 7) (remainder days 7))
@@ -222,7 +222,7 @@
 
   (define (utc-ns d time) (+ (* (date-days d) day-ns) time))
 
-  (define (instant-ns i) (+ (* (instant-seconds i) second-ns) (instant-nanosecond i)))
+  (define (instant-ns i) (+ (* (%instant-seconds i) second-ns) (%instant-nanosecond i)))
 
   (define (ns->instant who ns)
     (let-values ([(s n) (div-and-mod ns second-ns)])
@@ -509,8 +509,8 @@
       (when (and (span? amount) (date-unit? (span-default-largest-unit amount)))
         (assertion-violationf 'instant-add "~s has units of days or larger" amount))
       (if (duration? amount)
-          (let-values ([(carry ns) (fxdiv-and-mod (fx+ (instant-nanosecond i) (duration-nanosecond amount)) second-ns)])
-            (let ([s (fx+ (fx+ (instant-seconds i) (duration-seconds amount)) carry)])
+          (let-values ([(carry ns) (fxdiv-and-mod (fx+ (%instant-nanosecond i) (%duration-nanosecond amount)) second-ns)])
+            (let ([s (fx+ (fx+ (%instant-seconds i) (%duration-seconds amount)) carry)])
               (check-instant-range 'instant-add s ns)
               (%make-instant s ns)))
           (ns->instant 'instant-add (+ (instant-ns i) (internal-time d))))))
@@ -520,8 +520,8 @@
   (define (instant-difference a b)
     (check-instant 'instant-difference a)
     (check-instant 'instant-difference b)
-    (let-values ([(carry ns) (fxdiv-and-mod (fx- (instant-nanosecond a) (instant-nanosecond b)) second-ns)])
-      (%make-duration (fx+ (fx- (instant-seconds a) (instant-seconds b)) carry) ns)))
+    (let-values ([(carry ns) (fxdiv-and-mod (fx- (%instant-nanosecond a) (%instant-nanosecond b)) second-ns)])
+      (%make-duration (fx+ (fx- (%instant-seconds a) (%instant-seconds b)) carry) ns)))
 
   (define-difference (instant-until instant-since) check-instant 'nanosecond
     (lambda (who a b largest smallest mode increment since?)
@@ -603,13 +603,13 @@
        (nanoseconds->plain-time
          (mod (round-to-increment (time-of-day-ns t) (* increment (unit-nanoseconds smallest)) mode) day-ns))]))
 
-  (define (date-time-date dt) (%make-plain-date (plain-date-time-year dt) (plain-date-time-month dt) (plain-date-time-day dt)))
+  (define (date-time-date dt) (%make-plain-date (%plain-date-time-year dt) (%plain-date-time-month dt) (%plain-date-time-day dt)))
 
   (define (date-time-ns-of-day dt)
-    (+ (* (fx+ (fx* 3600 (plain-date-time-hour dt))
-               (fx+ (fx* 60 (plain-date-time-minute dt)) (plain-date-time-second dt)))
+    (+ (* (fx+ (fx* 3600 (%plain-date-time-hour dt))
+               (fx+ (fx* 60 (%plain-date-time-minute dt)) (%plain-date-time-second dt)))
           second-ns)
-       (plain-date-time-nanosecond dt)))
+       (%plain-date-time-nanosecond dt)))
 
   (define (make-date-time who d time)
     (let-values ([(s n) (div-and-mod time second-ns)])
@@ -650,7 +650,7 @@
 
   (define (zoned who ns zone) (make-zoned-from-seconds (ns->instant who ns) zone))
 
-  (define (zoned-ns z) (instant-ns (zoned-date-time-instant z)))
+  (define (zoned-ns z) (instant-ns (%zoned-date-time-instant z)))
 
   ;; Temporal's GetStartOfDay: the first instant of the day, which is the
   ;; first transition after the day before when midnight falls in a gap.
@@ -685,7 +685,7 @@
   (define (zoned-date-time-add z amount)
     (define who 'zoned-date-time-add)
     (check-zoned-date-time who z)
-    (let ([zone (zoned-date-time-time-zone z)])
+    (let ([zone (%zoned-date-time-time-zone z)])
       (zoned who (add-zoned who (zoned-ns z) zone (amount->internal who amount #f)) zone)))
 
   (define-subtract zoned-date-time-subtract zoned-date-time-add check-zoned-date-time)
@@ -698,8 +698,8 @@
               (make-internal 0 0 0 0
                 (round-to-increment (- (zoned-ns b) (zoned-ns a)) (* increment (unit-nanoseconds smallest)) mode))
               largest)
-            (let ([zone (zoned-date-time-time-zone a)])
-              (unless (equal? zone (zoned-date-time-time-zone b))
+            (let ([zone (%zoned-date-time-time-zone a)])
+              (unless (equal? zone (%zoned-date-time-time-zone b))
                 (assertion-violationf who "~s and ~s are in different zones; days vary between zones" a b))
               (if (= (zoned-ns a) (zoned-ns b))
                   (%make-span 0 0 0 0 0 0 0 0 0 0)
@@ -710,20 +710,20 @@
   (define (zoned-date-time-start-of-day z)
     (define who 'zoned-date-time-start-of-day)
     (check-zoned-date-time who z)
-    (let ([zone (zoned-date-time-time-zone z)])
+    (let ([zone (%zoned-date-time-time-zone z)])
       (zoned who (start-of-day-ns who zone (zoned-date-time->plain-date z)) zone)))
 
   (define (zoned-date-time-hours-in-day z)
     (define who 'zoned-date-time-hours-in-day)
     (check-zoned-date-time who z)
-    (let* ([zone (zoned-date-time-time-zone z)] [today (zoned-date-time->plain-date z)])
+    (let* ([zone (%zoned-date-time-time-zone z)] [today (zoned-date-time->plain-date z)])
       (/ (- (start-of-day-ns who zone (date-plus-days who today 1)) (start-of-day-ns who zone today))
          (unit-nanoseconds 'hour))))
 
   (define (zoned-date-time-with-time-zone z zone)
     (check-zoned-date-time 'zoned-date-time-with-time-zone z)
     (check-time-zone 'zoned-date-time-with-time-zone zone)
-    (make-zoned-from-seconds (zoned-date-time-instant z) zone))
+    (make-zoned-from-seconds (%zoned-date-time-instant z) zone))
 
   (define zoned-date-time-round
     (case-lambda
@@ -732,7 +732,7 @@
        (define who 'zoned-date-time-round)
        (check-zoned-date-time who z)
        (round-settings who smallest mode increment #t)
-       (let ([zone (zoned-date-time-time-zone z)] [ns (zoned-ns z)])
+       (let ([zone (%zoned-date-time-time-zone z)] [ns (zoned-ns z)])
          (if (and (eq? smallest 'nanosecond) (= increment 1))
              z
              (let ([dt (zoned-date-time->plain-date-time z)])
@@ -746,13 +746,13 @@
                      (let ([rounded (make-date-time who (date-time-date dt)
                                       (round-to-increment (date-time-ns-of-day dt)
                                         (* increment (unit-nanoseconds smallest)) mode))])
-                       (prefer-offset who zone rounded (zoned-date-time-offset z))))
+                       (prefer-offset who zone rounded (%zoned-date-time-offset z))))
                  zone))))]))
 
   ;; Temporal's InterpretISODateTimeOffset with offset "prefer" and
   ;; disambiguation "compatible": keep the offset when the zone allows it.
   (define (prefer-offset who zone dt offset)
-    (let ([wall (plain-date-time-wall-seconds dt)] [n (plain-date-time-nanosecond dt)])
+    (let ([wall (plain-date-time-wall-seconds dt)] [n (%plain-date-time-nanosecond dt)])
       (let-values ([(kind before after) (zone-possible-offsets zone wall)])
         (if (and (not (eq? kind 'gap)) (or (= offset before) (= offset after)))
             (let ([s (- wall offset)])
@@ -813,7 +813,7 @@
              smallest smallest))
          (cond
            [(zoned-date-time? relative)
-            (let* ([zone (zoned-date-time-time-zone relative)]
+            (let* ([zone (%zoned-date-time-time-zone relative)]
                    [origin (zoned-ns relative)]
                    [target (add-zoned who origin zone (span->internal s))])
               (internal->span who (difference-zoned-rounded origin target zone largest increment smallest mode)
@@ -833,7 +833,8 @@
                     (make-internal 0 0 0 0 (round-to-increment time (* increment (unit-nanoseconds smallest)) mode)))
                 largest))]))]))
 
-  ;; The total is exact: a rational number of the unit.
+  ;; Temporal's total is a double; this one is an exact rational, so no
+  ;; rounding enters it.
   (define span-total
     (case-lambda
       [(s unit) (span-total s unit #f)]
@@ -844,7 +845,7 @@
        (check-relative-to who relative)
        (cond
          [(zoned-date-time? relative)
-          (let* ([zone (zoned-date-time-time-zone relative)]
+          (let* ([zone (%zoned-date-time-time-zone relative)]
                  [origin (zoned-ns relative)]
                  [target (add-zoned who origin zone (span->internal s))])
             (if (clock-unit? unit)
@@ -880,7 +881,7 @@
            (let ([largest-a (span-default-largest-unit a)] [largest-b (span-default-largest-unit b)])
              (cond
                [(and (zoned-date-time? relative) (or (date-unit? largest-a) (date-unit? largest-b)))
-                (let ([zone (zoned-date-time-time-zone relative)] [origin (zoned-ns relative)])
+                (let ([zone (%zoned-date-time-time-zone relative)] [origin (zoned-ns relative)])
                   (sign (- (add-zoned who origin zone (span->internal a))
                            (add-zoned who origin zone (span->internal b)))))]
                [(or (calendar-unit? largest-a) (calendar-unit? largest-b))
@@ -890,9 +891,9 @@
                [else (sign (- (span-time-nanoseconds a) (span-time-nanoseconds b)))])))]))
 
   (define (span-ns-from who s relative)
-    (let* ([later (add-date who relative (span-years s) (span-months s) (span-weeks s) 0)]
-           [days (+ (span-days s) (- (date-days later) (date-days relative)))]
-           [ns (+ (- (span-time-nanoseconds s) (* (span-days s) day-ns)) (* days day-ns))])
+    (let* ([later (add-date who relative (%span-years s) (%span-months s) (%span-weeks s) 0)]
+           [days (+ (%span-days s) (- (date-days later) (date-days relative)))]
+           [ns (+ (- (span-time-nanoseconds s) (* (%span-days s) day-ns)) (* days day-ns))])
       (unless (span-valid? 0 0 0 0 0 0 0 0 0 ns) (raise-datetime-error who "span out of range"))
       ns))
 
@@ -927,7 +928,7 @@
 
   (define (duration-abs d)
     (check-duration 'duration-abs d)
-    (if (negative? (duration-seconds d)) (duration-negate d) d))
+    (if (negative? (%duration-seconds d)) (duration-negate d) d))
 
   (define-syntax define-duration-comparison
     (syntax-rules ()

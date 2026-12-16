@@ -4,48 +4,65 @@
           disambiguation check-disambiguation
           offset-conflict check-offset-conflict
 
-          instant? make-instant %make-instant instant-seconds instant-nanosecond
+          instant? make-instant %make-instant instant-seconds %instant-seconds
+          instant-nanosecond %instant-nanosecond
           current-instant time-utc->instant instant->time-utc
           instant=? instant<? instant<=? instant>? instant>=? check-instant
           max-instant-seconds instant-in-range? check-instant-range
 
-          plain-date? make-plain-date %make-plain-date plain-date-year plain-date-month plain-date-day
+          plain-date? make-plain-date %make-plain-date plain-date-year %plain-date-year
+          plain-date-month %plain-date-month plain-date-day %plain-date-day
           plain-date-weekday plain-date-day-of-year plain-date-week-of-year plain-date-year-of-week
           plain-date-days-in-month plain-date-days-in-year plain-date-in-leap-year?
-          iso-week-date->plain-date plain-date->days days->plain-date days-in-range? check-days-range
+          iso-week-date->plain-date plain-date->days days->plain-date days-in-range?
+          check-days-range
           plain-date=? plain-date<? plain-date<=? plain-date>? plain-date>=? check-plain-date
 
-          plain-time? make-plain-time %make-plain-time plain-time-hour plain-time-minute
-          plain-time-second plain-time-nanosecond plain-time->nanoseconds nanoseconds->plain-time
+          plain-time? make-plain-time %make-plain-time plain-time-hour %plain-time-hour
+          plain-time-minute %plain-time-minute
+          plain-time-second %plain-time-second plain-time-nanosecond %plain-time-nanosecond
+          plain-time->nanoseconds nanoseconds->plain-time
           plain-time=? plain-time<? plain-time<=? plain-time>? plain-time>=? check-plain-time
 
           plain-date-time? make-plain-date-time %make-plain-date-time
-          plain-date-time-year plain-date-time-month plain-date-time-day plain-date-time-hour
-          plain-date-time-minute plain-date-time-second plain-date-time-nanosecond
+          plain-date-time-year %plain-date-time-year plain-date-time-month
+          %plain-date-time-month plain-date-time-day %plain-date-time-day
+          plain-date-time-hour %plain-date-time-hour
+          plain-date-time-minute %plain-date-time-minute plain-date-time-second
+          %plain-date-time-second plain-date-time-nanosecond %plain-date-time-nanosecond
           plain-date-time-date plain-date-time-time plain-date->plain-date-time
-          plain-date-time=? plain-date-time<? plain-date-time<=? plain-date-time>? plain-date-time>=?
+          plain-date-time=? plain-date-time<? plain-date-time<=? plain-date-time>?
+          plain-date-time>=?
           check-plain-date-time plain-date-time-wall-seconds wall-seconds->plain-date-time
           wall-in-range? check-wall-range
 
-          duration? make-duration %make-duration duration-seconds duration-nanosecond
+          duration? make-duration %make-duration duration-seconds %duration-seconds
+          duration-nanosecond %duration-nanosecond
           duration->nanoseconds nanoseconds->duration check-duration max-duration-seconds
 
-          span? make-span %make-span span-years span-months span-weeks span-days span-hours
-          span-minutes span-seconds span-milliseconds span-microseconds span-nanoseconds
+          span? make-span %make-span span-years %span-years span-months %span-months
+          span-weeks %span-weeks span-days %span-days span-hours %span-hours
+          span-minutes %span-minutes span-seconds %span-seconds span-milliseconds
+          %span-milliseconds span-microseconds %span-microseconds span-nanoseconds
+          %span-nanoseconds
           span-sign span-zero? check-span span-time-nanoseconds span-valid? span-calendar?
 
-          time-zone? time-zone time-zone-name fixed-time-zone posix-time-zone tzif->time-zone
+          time-zone? time-zone time-zone-name %time-zone-name fixed-time-zone
+          posix-time-zone tzif->time-zone
           local-time-zone utc-time-zone check-time-zone time-zone-fixed-offset
           time-zone-offset time-zone-abbreviation time-zone-offset-seconds
           time-zone-next-transition time-zone-previous-transition
           zone-possible-offsets zone-transition-after wall->instant offset->identifier
 
-          zoned-date-time? zoned-date-time-instant zoned-date-time-time-zone zoned-date-time-offset
+          zoned-date-time? zoned-date-time-instant %zoned-date-time-instant
+          zoned-date-time-time-zone %zoned-date-time-time-zone zoned-date-time-offset
+          %zoned-date-time-offset
           zoned-date-time->plain-date-time zoned-date-time->plain-date zoned-date-time->plain-time
           zoned-date-time-year zoned-date-time-month zoned-date-time-day zoned-date-time-hour
           zoned-date-time-minute zoned-date-time-second zoned-date-time-nanosecond
           instant->zoned-date-time plain-date-time->zoned-date-time current-zoned-date-time
-          zoned-date-time=? zoned-date-time<? zoned-date-time<=? zoned-date-time>? zoned-date-time>=?
+          zoned-date-time=? zoned-date-time<? zoned-date-time<=? zoned-date-time>?
+          zoned-date-time>=?
           check-zoned-date-time make-zoned-from-seconds)
   (import (chezscheme) (datetime civil) (datetime conditions) (datetime tzif))
 
@@ -122,7 +139,7 @@
 
   (define-record-type (instant %make-instant instant?)
     (sealed #t)
-    (fields (immutable seconds instant-seconds) (immutable nanosecond instant-nanosecond)))
+    (fields (immutable seconds %instant-seconds) (immutable nanosecond %instant-nanosecond)))
 
 
   (define (check-instant who x)
@@ -150,8 +167,8 @@
     (%make-instant seconds nanosecond))
 
   (define (compare-instants a b)
-    (let ([c (compare-fixnums (instant-seconds a) (instant-seconds b))])
-      (if (fx= c 0) (compare-fixnums (instant-nanosecond a) (instant-nanosecond b)) c)))
+    (let ([c (compare-fixnums (%instant-seconds a) (%instant-seconds b))])
+      (if (fx= c 0) (compare-fixnums (%instant-nanosecond a) (%instant-nanosecond b)) c)))
 
   (define-comparisons compare-instants check-instant
     instant=? instant<? instant<=? instant>? instant>=?)
@@ -169,12 +186,12 @@
 
   (define (instant->time-utc i)
     (check-instant 'instant->time-utc i)
-    (make-time 'time-utc (instant-nanosecond i) (instant-seconds i)))
+    (make-time 'time-utc (%instant-nanosecond i) (%instant-seconds i)))
 
   (define-record-type (plain-date %make-plain-date plain-date?)
     (sealed #t)
-    (fields (immutable year plain-date-year) (immutable month plain-date-month)
-            (immutable day plain-date-day)))
+    (fields (immutable year %plain-date-year) (immutable month %plain-date-month)
+            (immutable day %plain-date-day)))
 
 
   (define (check-plain-date who x)
@@ -189,7 +206,7 @@
     (unless (days-in-range? days) (raise-datetime-error who "date out of range")))
 
   (define (plain-date->days d)
-    (days-from-civil (plain-date-year d) (plain-date-month d) (plain-date-day d)))
+    (days-from-civil (%plain-date-year d) (%plain-date-month d) (%plain-date-day d)))
 
   (define (days->plain-date days)
     (let-values ([(year month day) (civil-from-days days)]) (%make-plain-date year month day)))
@@ -208,7 +225,7 @@
 
   (define (plain-date-day-of-year d)
     (check-plain-date 'plain-date-day-of-year d)
-    (day-of-year (plain-date-year d) (plain-date-month d) (plain-date-day d)))
+    (day-of-year (%plain-date-year d) (%plain-date-month d) (%plain-date-day d)))
 
   (define (plain-date-week-of-year d)
     (check-plain-date 'plain-date-week-of-year d)
@@ -220,15 +237,15 @@
 
   (define (plain-date-days-in-month d)
     (check-plain-date 'plain-date-days-in-month d)
-    (days-in-month (plain-date-year d) (plain-date-month d)))
+    (days-in-month (%plain-date-year d) (%plain-date-month d)))
 
   (define (plain-date-days-in-year d)
     (check-plain-date 'plain-date-days-in-year d)
-    (days-in-year (plain-date-year d)))
+    (days-in-year (%plain-date-year d)))
 
   (define (plain-date-in-leap-year? d)
     (check-plain-date 'plain-date-in-leap-year? d)
-    (leap-year? (plain-date-year d)))
+    (leap-year? (%plain-date-year d)))
 
   (define (iso-week-date->plain-date year week weekday)
     (define who 'iso-week-date->plain-date)
@@ -243,10 +260,10 @@
       (days->plain-date days)))
 
   (define (compare-dates a b)
-    (let ([c (compare-fixnums (plain-date-year a) (plain-date-year b))])
+    (let ([c (compare-fixnums (%plain-date-year a) (%plain-date-year b))])
       (if (fx= c 0)
-          (let ([c (compare-fixnums (plain-date-month a) (plain-date-month b))])
-            (if (fx= c 0) (compare-fixnums (plain-date-day a) (plain-date-day b)) c))
+          (let ([c (compare-fixnums (%plain-date-month a) (%plain-date-month b))])
+            (if (fx= c 0) (compare-fixnums (%plain-date-day a) (%plain-date-day b)) c))
           c)))
 
   (define-comparisons compare-dates check-plain-date
@@ -254,8 +271,8 @@
 
   (define-record-type (plain-time %make-plain-time plain-time?)
     (sealed #t)
-    (fields (immutable hour plain-time-hour) (immutable minute plain-time-minute)
-            (immutable second plain-time-second) (immutable nanosecond plain-time-nanosecond)))
+    (fields (immutable hour %plain-time-hour) (immutable minute %plain-time-minute)
+            (immutable second %plain-time-second) (immutable nanosecond %plain-time-nanosecond)))
 
 
   (define (check-plain-time who x)
@@ -276,9 +293,10 @@
        (%make-plain-time hour minute second nanosecond)]))
 
   (define (plain-time->nanoseconds t)
-    (+ (* (fx+ (fx* (fx+ (fx* (plain-time-hour t) 60) (plain-time-minute t)) 60) (plain-time-second t))
+    (+ (* (fx+ (fx* (fx+ (fx* (%plain-time-hour t) 60) (%plain-time-minute t)) 60)
+    (%plain-time-second t))
           1000000000)
-       (plain-time-nanosecond t)))
+       (%plain-time-nanosecond t)))
 
   (define (nanoseconds->plain-time ns)
     (let-values ([(seconds nanosecond) (div-and-mod ns 1000000000)])
@@ -287,19 +305,19 @@
 
   (define (compare-times a b)
     (let ([c (compare-fixnums
-               (fx+ (fx* (fx+ (fx* (plain-time-hour a) 60) (plain-time-minute a)) 60) (plain-time-second a))
-               (fx+ (fx* (fx+ (fx* (plain-time-hour b) 60) (plain-time-minute b)) 60) (plain-time-second b)))])
-      (if (fx= c 0) (compare-fixnums (plain-time-nanosecond a) (plain-time-nanosecond b)) c)))
+               (fx+ (fx* (fx+ (fx* (%plain-time-hour a) 60) (%plain-time-minute a)) 60) (%plain-time-second a))
+               (fx+ (fx* (fx+ (fx* (%plain-time-hour b) 60) (%plain-time-minute b)) 60) (%plain-time-second b)))])
+      (if (fx= c 0) (compare-fixnums (%plain-time-nanosecond a) (%plain-time-nanosecond b)) c)))
 
   (define-comparisons compare-times check-plain-time
     plain-time=? plain-time<? plain-time<=? plain-time>? plain-time>=?)
 
   (define-record-type (plain-date-time %make-plain-date-time plain-date-time?)
     (sealed #t)
-    (fields (immutable year plain-date-time-year) (immutable month plain-date-time-month)
-            (immutable day plain-date-time-day) (immutable hour plain-date-time-hour)
-            (immutable minute plain-date-time-minute) (immutable second plain-date-time-second)
-            (immutable nanosecond plain-date-time-nanosecond)))
+    (fields (immutable year %plain-date-time-year) (immutable month %plain-date-time-month)
+            (immutable day %plain-date-time-day) (immutable hour %plain-date-time-hour)
+            (immutable minute %plain-date-time-minute) (immutable second %plain-date-time-second)
+            (immutable nanosecond %plain-date-time-nanosecond)))
 
 
   (define (check-plain-date-time who x)
@@ -319,10 +337,10 @@
     (unless (wall-in-range? seconds nanosecond) (raise-datetime-error who "date-time out of range")))
 
   (define (plain-date-time-wall-seconds dt)
-    (fx+ (fx* 86400 (days-from-civil (plain-date-time-year dt) (plain-date-time-month dt)
-                      (plain-date-time-day dt)))
-         (fx+ (fx* 3600 (plain-date-time-hour dt))
-              (fx+ (fx* 60 (plain-date-time-minute dt)) (plain-date-time-second dt)))))
+    (fx+ (fx* 86400 (days-from-civil (%plain-date-time-year dt) (%plain-date-time-month dt)
+                      (%plain-date-time-day dt)))
+         (fx+ (fx* 3600 (%plain-date-time-hour dt))
+              (fx+ (fx* 60 (%plain-date-time-minute dt)) (%plain-date-time-second dt)))))
 
   (define (wall-seconds->plain-date-time seconds nanosecond)
     (let ([days (fxdiv seconds 86400)] [s (fxmod seconds 86400)])
@@ -348,12 +366,14 @@
 
   (define (plain-date-time-date dt)
     (check-plain-date-time 'plain-date-time-date dt)
-    (%make-plain-date (plain-date-time-year dt) (plain-date-time-month dt) (plain-date-time-day dt)))
+    (%make-plain-date (%plain-date-time-year dt) (%plain-date-time-month dt)
+    (%plain-date-time-day dt)))
 
   (define (plain-date-time-time dt)
     (check-plain-date-time 'plain-date-time-time dt)
-    (%make-plain-time (plain-date-time-hour dt) (plain-date-time-minute dt) (plain-date-time-second dt)
-      (plain-date-time-nanosecond dt)))
+    (%make-plain-time (%plain-date-time-hour dt) (%plain-date-time-minute dt)
+    (%plain-date-time-second dt)
+      (%plain-date-time-nanosecond dt)))
 
   (define plain-date->plain-date-time
     (case-lambda
@@ -361,15 +381,15 @@
       [(d t)
        (check-plain-date 'plain-date->plain-date-time d)
        (check-plain-time 'plain-date->plain-date-time t)
-       (let ([dt (%make-plain-date-time (plain-date-year d) (plain-date-month d) (plain-date-day d)
-                   (plain-time-hour t) (plain-time-minute t) (plain-time-second t) (plain-time-nanosecond t))])
+       (let ([dt (%make-plain-date-time (%plain-date-year d) (%plain-date-month d) (%plain-date-day d)
+                   (%plain-time-hour t) (%plain-time-minute t) (%plain-time-second t) (%plain-time-nanosecond t))])
          (check-wall-range 'plain-date->plain-date-time (plain-date-time-wall-seconds dt)
-           (plain-date-time-nanosecond dt))
+           (%plain-date-time-nanosecond dt))
          dt)]))
 
   (define (compare-date-times a b)
     (let ([c (compare-fixnums (plain-date-time-wall-seconds a) (plain-date-time-wall-seconds b))])
-      (if (fx= c 0) (compare-fixnums (plain-date-time-nanosecond a) (plain-date-time-nanosecond b)) c)))
+      (if (fx= c 0) (compare-fixnums (%plain-date-time-nanosecond a) (%plain-date-time-nanosecond b)) c)))
 
   (define-comparisons compare-date-times check-plain-date-time
     plain-date-time=? plain-date-time<? plain-date-time<=? plain-date-time>? plain-date-time>=?)
@@ -380,7 +400,7 @@
 
   (define-record-type (duration %make-duration duration?)
     (sealed #t)
-    (fields (immutable seconds duration-seconds) (immutable nanosecond duration-nanosecond)))
+    (fields (immutable seconds %duration-seconds) (immutable nanosecond %duration-nanosecond)))
 
 
   (define (check-duration who x)
@@ -393,7 +413,7 @@
     (%make-duration seconds nanosecond))
 
   (define (duration->nanoseconds d)
-    (+ (* (duration-seconds d) 1000000000) (duration-nanosecond d)))
+    (+ (* (%duration-seconds d) 1000000000) (%duration-nanosecond d)))
 
   (define (nanoseconds->duration who ns)
     (let-values ([(seconds nanosecond) (div-and-mod ns 1000000000)])
@@ -403,23 +423,26 @@
 
   (define-record-type (span %make-span span?)
     (sealed #t)
-    (fields (immutable years span-years) (immutable months span-months) (immutable weeks span-weeks)
-            (immutable days span-days) (immutable hours span-hours) (immutable minutes span-minutes)
-            (immutable seconds span-seconds) (immutable milliseconds span-milliseconds)
-            (immutable microseconds span-microseconds) (immutable nanoseconds span-nanoseconds)))
+    (fields (immutable years %span-years) (immutable months %span-months) (immutable weeks
+    %span-weeks)
+            (immutable days %span-days) (immutable hours %span-hours) (immutable minutes %span-minutes)
+            (immutable seconds %span-seconds) (immutable milliseconds %span-milliseconds)
+            (immutable microseconds %span-microseconds) (immutable nanoseconds %span-nanoseconds)))
 
 
   (define (check-span who x)
     (unless (span? x) (assertion-violationf who "~s is not a span" x)))
 
   (define (span-fields s)
-    (list (span-years s) (span-months s) (span-weeks s) (span-days s) (span-hours s) (span-minutes s)
-          (span-seconds s) (span-milliseconds s) (span-microseconds s) (span-nanoseconds s)))
+    (list (%span-years s) (%span-months s) (%span-weeks s) (%span-days s) (%span-hours s)
+    (%span-minutes s)
+          (%span-seconds s) (%span-milliseconds s) (%span-microseconds s) (%span-nanoseconds s)))
 
   (define (span-time-nanoseconds s)
-    (+ (* (+ (* (+ (* (+ (* (span-days s) 24) (span-hours s)) 60) (span-minutes s)) 60) (span-seconds s))
+    (+ (* (+ (* (+ (* (+ (* (%span-days s) 24) (%span-hours s)) 60) (%span-minutes s)) 60)
+    (%span-seconds s))
           1000000000)
-       (* (span-milliseconds s) 1000000) (* (span-microseconds s) 1000) (span-nanoseconds s)))
+       (* (%span-milliseconds s) 1000000) (* (%span-microseconds s) 1000) (%span-nanoseconds s)))
 
   (define max-span-time-nanoseconds (- (* (expt 2 53) 1000000000) 1))
 
@@ -438,7 +461,8 @@
     (unless (span-valid? years months weeks days hours minutes seconds milliseconds microseconds nanoseconds)
       (assertion-violationf 'make-span "~s is not a span: mixed signs, inexact or out of range"
         (list years months weeks days hours minutes seconds milliseconds microseconds nanoseconds)))
-    (%make-span years months weeks days hours minutes seconds milliseconds microseconds nanoseconds))
+    (%make-span years months weeks days hours minutes seconds milliseconds microseconds
+    nanoseconds))
 
   (define (span-sign s)
     (check-span 'span-sign s)
@@ -452,11 +476,11 @@
   (define (span-zero? s) (check-span 'span-zero? s) (fx= (span-sign s) 0))
 
   (define (span-calendar? s)
-    (not (and (eqv? (span-years s) 0) (eqv? (span-months s) 0) (eqv? (span-weeks s) 0))))
+    (not (and (eqv? (%span-years s) 0) (eqv? (%span-months s) 0) (eqv? (%span-weeks s) 0))))
 
   (define-record-type (zone %make-time-zone time-zone?)
     (sealed #t)
-    (fields (immutable name time-zone-name) (immutable rules time-zone-rules)
+    (fields (immutable name %time-zone-name) (immutable rules time-zone-rules)
             (immutable fixed-offset time-zone-fixed-offset)))
 
 
@@ -571,7 +595,7 @@
                (or (fx= (cached-zone-checked entry) now)
                    (and (file-exists? (cached-zone-path entry))
                         (time=? (file-modification-time (cached-zone-path entry)) (cached-zone-modified entry))
-                        (begin (cached-zone-checked-set! entry now) #t))))
+                        (begin (with-mutex zone-cache-mutex (cached-zone-checked-set! entry now)) #t))))
           (cached-zone-zone entry)
           (let-values ([(zone path) (load)])
             (with-mutex zone-cache-mutex
@@ -692,36 +716,34 @@
   (define (time-zone-offset zone i)
     (check-time-zone 'time-zone-offset zone)
     (check-instant 'time-zone-offset i)
-    (time-zone-offset-seconds zone (instant-seconds i)))
+    (time-zone-offset-seconds zone (%instant-seconds i)))
 
   (define (time-zone-abbreviation zone i)
     (check-time-zone 'time-zone-abbreviation zone)
     (check-instant 'time-zone-abbreviation i)
     (let ([rules (time-zone-rules zone)])
       (if rules
-          (zone-rules-type-abbreviation rules (zone-rules-type-at rules (instant-seconds i)))
-          (time-zone-name zone))))
+          (zone-rules-type-abbreviation rules (zone-rules-type-at rules (%instant-seconds i)))
+          (%time-zone-name zone))))
 
   (define (time-zone-next-transition zone i)
     (check-time-zone 'time-zone-next-transition zone)
     (check-instant 'time-zone-next-transition i)
     (let* ([rules (time-zone-rules zone)]
-           [t (and rules (zone-rules-next-transition rules (instant-seconds i)))])
+           [t (and rules (zone-rules-next-transition rules (%instant-seconds i)))])
       (and t (instant-in-range? t 0) (%make-instant t 0))))
 
   (define (time-zone-previous-transition zone i)
     (check-time-zone 'time-zone-previous-transition zone)
     (check-instant 'time-zone-previous-transition i)
     (let* ([rules (time-zone-rules zone)]
-           [bound (if (fx> (instant-nanosecond i) 0) (instant-seconds i) (fx- (instant-seconds i) 1))]
+           [bound (if (fx> (%instant-nanosecond i) 0) (%instant-seconds i) (fx- (%instant-seconds i) 1))]
            [t (and rules (zone-rules-previous-transition rules bound))])
       (and t (instant-in-range? t 0) (%make-instant t 0))))
 
   (define (zone-transition-after zone seconds)
     (zone-rules-next-transition (time-zone-rules zone) seconds))
 
-  ;; The offsets that give a wall-clock time: one, or those before and after
-  ;; a gap or a fold.
   (define (zone-possible-offsets zone wall)
     (let ([rules (time-zone-rules zone)])
       (if rules
@@ -754,17 +776,18 @@
 
   (define-record-type (zoned-date-time %make-zoned-date-time zoned-date-time?)
     (sealed #t)
-    (fields (immutable instant zoned-date-time-instant) (immutable time-zone zoned-date-time-time-zone)
-            (immutable offset zoned-date-time-offset) (immutable date-time zoned-date-time-date-time)))
+    (fields (immutable instant %zoned-date-time-instant) (immutable time-zone
+    %zoned-date-time-time-zone)
+            (immutable offset %zoned-date-time-offset) (immutable date-time zoned-date-time-date-time)))
 
 
   (define (check-zoned-date-time who x)
     (unless (zoned-date-time? x) (assertion-violationf who "~s is not a zoned date-time" x)))
 
   (define (make-zoned-from-seconds i zone)
-    (let ([offset (time-zone-offset-seconds zone (instant-seconds i))])
+    (let ([offset (time-zone-offset-seconds zone (%instant-seconds i))])
       (%make-zoned-date-time i zone offset
-        (wall-seconds->plain-date-time (fx+ (instant-seconds i) offset) (instant-nanosecond i)))))
+        (wall-seconds->plain-date-time (fx+ (%instant-seconds i) offset) (%instant-nanosecond i)))))
 
   (define (instant->zoned-date-time i zone)
     (check-instant 'instant->zoned-date-time i)
@@ -780,7 +803,7 @@
        (check-time-zone who zone)
        (check-disambiguation who choice)
        (make-zoned-from-seconds
-         (wall->instant who zone (plain-date-time-wall-seconds dt) (plain-date-time-nanosecond dt) choice)
+         (wall->instant who zone (plain-date-time-wall-seconds dt) (%plain-date-time-nanosecond dt) choice)
          zone)]))
 
   (define current-zoned-date-time
@@ -797,32 +820,72 @@
   (define (zoned-date-time->plain-date z)
     (check-zoned-date-time 'zoned-date-time->plain-date z)
     (let ([dt (zoned-date-time-date-time z)])
-      (%make-plain-date (plain-date-time-year dt) (plain-date-time-month dt) (plain-date-time-day dt))))
+      (%make-plain-date (%plain-date-time-year dt) (%plain-date-time-month dt) (%plain-date-time-day dt))))
 
   (define (zoned-date-time->plain-time z)
     (check-zoned-date-time 'zoned-date-time->plain-time z)
     (let ([dt (zoned-date-time-date-time z)])
-      (%make-plain-time (plain-date-time-hour dt) (plain-date-time-minute dt) (plain-date-time-second dt)
-        (plain-date-time-nanosecond dt))))
+      (%make-plain-time (%plain-date-time-hour dt) (%plain-date-time-minute dt) (%plain-date-time-second dt)
+        (%plain-date-time-nanosecond dt))))
 
   (define-syntax define-zoned-field
     (syntax-rules ()
       [(_ name field)
        (define (name z) (check-zoned-date-time 'name z) (field (zoned-date-time-date-time z)))]))
 
-  (define-zoned-field zoned-date-time-year plain-date-time-year)
-  (define-zoned-field zoned-date-time-month plain-date-time-month)
-  (define-zoned-field zoned-date-time-day plain-date-time-day)
-  (define-zoned-field zoned-date-time-hour plain-date-time-hour)
-  (define-zoned-field zoned-date-time-minute plain-date-time-minute)
-  (define-zoned-field zoned-date-time-second plain-date-time-second)
-  (define-zoned-field zoned-date-time-nanosecond plain-date-time-nanosecond)
+  (define-zoned-field zoned-date-time-year %plain-date-time-year)
+  (define-zoned-field zoned-date-time-month %plain-date-time-month)
+  (define-zoned-field zoned-date-time-day %plain-date-time-day)
+  (define-zoned-field zoned-date-time-hour %plain-date-time-hour)
+  (define-zoned-field zoned-date-time-minute %plain-date-time-minute)
+  (define-zoned-field zoned-date-time-second %plain-date-time-second)
+  (define-zoned-field zoned-date-time-nanosecond %plain-date-time-nanosecond)
 
   (define (compare-zoned a b)
-    (compare-instants (zoned-date-time-instant a) (zoned-date-time-instant b)))
+    (compare-instants (%zoned-date-time-instant a) (%zoned-date-time-instant b)))
 
   (define-comparisons compare-zoned check-zoned-date-time
     zoned-date-time=? zoned-date-time<? zoned-date-time<=? zoned-date-time>? zoned-date-time>=?)
+
+  ;; Record accessors check their argument only below optimize-level 3;
+  ;; these check it at every level.
+  (define-syntax define-checked-accessors
+    (syntax-rules ()
+      [(_ check (name raw) ...)
+       (begin (define (name x) (check 'name x) (raw x)) ...)]))
+
+  (define-checked-accessors check-instant
+    (instant-seconds %instant-seconds) (instant-nanosecond %instant-nanosecond))
+
+  (define-checked-accessors check-plain-date
+    (plain-date-year %plain-date-year) (plain-date-month %plain-date-month) (plain-date-day
+    %plain-date-day))
+
+  (define-checked-accessors check-plain-time
+    (plain-time-hour %plain-time-hour) (plain-time-minute %plain-time-minute) (plain-time-second
+    %plain-time-second) (plain-time-nanosecond %plain-time-nanosecond))
+
+  (define-checked-accessors check-plain-date-time
+    (plain-date-time-year %plain-date-time-year) (plain-date-time-month %plain-date-time-month)
+    (plain-date-time-day %plain-date-time-day) (plain-date-time-hour %plain-date-time-hour)
+    (plain-date-time-minute %plain-date-time-minute) (plain-date-time-second
+    %plain-date-time-second) (plain-date-time-nanosecond %plain-date-time-nanosecond))
+
+  (define-checked-accessors check-duration
+    (duration-seconds %duration-seconds) (duration-nanosecond %duration-nanosecond))
+
+  (define-checked-accessors check-span
+    (span-years %span-years) (span-months %span-months) (span-weeks %span-weeks) (span-days
+    %span-days) (span-hours %span-hours) (span-minutes %span-minutes) (span-seconds
+    %span-seconds) (span-milliseconds %span-milliseconds) (span-microseconds %span-microseconds)
+    (span-nanoseconds %span-nanoseconds))
+
+  (define-checked-accessors check-time-zone
+    (time-zone-name %time-zone-name))
+
+  (define-checked-accessors check-zoned-date-time
+    (zoned-date-time-instant %zoned-date-time-instant) (zoned-date-time-time-zone
+    %zoned-date-time-time-zone) (zoned-date-time-offset %zoned-date-time-offset))
 
   (define (write-date-time port year month day hour minute second nanosecond)
     (if (fx<= 0 year 9999)
@@ -838,8 +901,8 @@
 
   (define (write-wall port wall nanosecond)
     (let ([dt (wall-seconds->plain-date-time wall nanosecond)])
-      (write-date-time port (plain-date-time-year dt) (plain-date-time-month dt) (plain-date-time-day dt)
-        (plain-date-time-hour dt) (plain-date-time-minute dt) (plain-date-time-second dt) nanosecond)))
+      (write-date-time port (%plain-date-time-year dt) (%plain-date-time-month dt) (%plain-date-time-day dt)
+        (%plain-date-time-hour dt) (%plain-date-time-minute dt) (%plain-date-time-second dt) nanosecond)))
 
   (define-syntax define-writer
     (syntax-rules ()
@@ -853,23 +916,26 @@
 
   (define-writer instant "instant" (i port)
     (put-char port #\space)
-    (write-wall port (instant-seconds i) (instant-nanosecond i))
+    (write-wall port (%instant-seconds i) (%instant-nanosecond i))
     (put-char port #\Z))
 
   (define-writer plain-date "plain-date" (d port)
     (put-char port #\space)
-    (write-date-time port (plain-date-year d) (plain-date-month d) (plain-date-day d) #f #f #f #f))
+    (write-date-time port (%plain-date-year d) (%plain-date-month d) (%plain-date-day d) #f #f
+    #f #f))
 
   (define-writer plain-time "plain-time" (t port)
-    (fprintf port " ~2,'0d:~2,'0d:~2,'0d" (plain-time-hour t) (plain-time-minute t) (plain-time-second t))
-    (unless (fx= (plain-time-nanosecond t) 0)
-      (fprintf port ".~9,'0d" (plain-time-nanosecond t))))
+    (fprintf port " ~2,'0d:~2,'0d:~2,'0d" (%plain-time-hour t) (%plain-time-minute t)
+    (%plain-time-second t))
+    (unless (fx= (%plain-time-nanosecond t) 0)
+      (fprintf port ".~9,'0d" (%plain-time-nanosecond t))))
 
   (define-writer plain-date-time "plain-date-time" (dt port)
     (put-char port #\space)
-    (write-date-time port (plain-date-time-year dt) (plain-date-time-month dt) (plain-date-time-day dt)
-      (plain-date-time-hour dt) (plain-date-time-minute dt) (plain-date-time-second dt)
-      (plain-date-time-nanosecond dt)))
+    (write-date-time port (%plain-date-time-year dt) (%plain-date-time-month dt)
+    (%plain-date-time-day dt)
+      (%plain-date-time-hour dt) (%plain-date-time-minute dt) (%plain-date-time-second dt)
+      (%plain-date-time-nanosecond dt)))
 
   (define-writer duration "duration" (d port)
     (fprintf port " ~as" (/ (duration->nanoseconds d) 1000000000)))
@@ -881,34 +947,34 @@
       (span-fields s)))
 
   (define-writer zone "time-zone" (z port)
-    (fprintf port " ~a" (or (time-zone-name z) "unnamed")))
+    (fprintf port " ~a" (or (%time-zone-name z) "unnamed")))
 
   (define-writer zoned-date-time "zoned-date-time" (z port)
-    (let ([i (zoned-date-time-instant z)] [offset (zoned-date-time-offset z)])
+    (let ([i (%zoned-date-time-instant z)] [offset (%zoned-date-time-offset z)])
       (put-char port #\space)
-      (write-wall port (fx+ (instant-seconds i) offset) (instant-nanosecond i))
+      (write-wall port (fx+ (%instant-seconds i) offset) (%instant-nanosecond i))
       (put-string port (offset->identifier offset))
-      (fprintf port "[~a]" (or (time-zone-name (zoned-date-time-time-zone z)) "unnamed"))))
+      (fprintf port "[~a]" (or (%time-zone-name (%zoned-date-time-time-zone z)) "unnamed"))))
 
-  (define-equality instant instant-seconds instant-nanosecond)
+  (define-equality instant %instant-seconds %instant-nanosecond)
 
-  (define-equality plain-date plain-date-year plain-date-month plain-date-day)
+  (define-equality plain-date %plain-date-year %plain-date-month %plain-date-day)
 
-  (define-equality plain-time plain-time-hour plain-time-minute plain-time-second plain-time-nanosecond)
+  (define-equality plain-time %plain-time-hour %plain-time-minute %plain-time-second %plain-time-nanosecond)
 
-  (define-equality plain-date-time plain-date-time-year plain-date-time-month plain-date-time-day
-    plain-date-time-hour plain-date-time-minute plain-date-time-second plain-date-time-nanosecond)
+  (define-equality plain-date-time %plain-date-time-year %plain-date-time-month %plain-date-time-day
+    %plain-date-time-hour %plain-date-time-minute %plain-date-time-second %plain-date-time-nanosecond)
 
-  (define-equality duration duration-seconds duration-nanosecond)
+  (define-equality duration %duration-seconds %duration-nanosecond)
 
-  (define-equality span span-years span-months span-weeks span-days span-hours span-minutes
-    span-seconds span-milliseconds span-microseconds span-nanoseconds)
+  (define-equality span %span-years %span-months %span-weeks %span-days %span-hours %span-minutes
+    %span-seconds %span-milliseconds %span-microseconds %span-nanoseconds)
 
-  (define-equality zoned-date-time zoned-date-time-instant zoned-date-time-time-zone)
+  (define-equality zoned-date-time %zoned-date-time-instant %zoned-date-time-time-zone)
 
   (record-type-equal-procedure (record-type-descriptor zone)
     (lambda (a b equal?)
-      (and (time-zone-name a) (time-zone-name b) (string=? (time-zone-name a) (time-zone-name b)))))
+      (and (%time-zone-name a) (%time-zone-name b) (string=? (%time-zone-name a) (%time-zone-name b)))))
 
   (record-type-hash-procedure (record-type-descriptor zone)
-    (lambda (z hash) (if (time-zone-name z) (string-hash (time-zone-name z)) 0))))
+    (lambda (z hash) (if (%time-zone-name z) (string-hash (%time-zone-name z)) 0))))
