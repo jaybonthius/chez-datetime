@@ -43,8 +43,10 @@
       (let ([d (and (fx< (fx- j i) most) (digit-at s j))])
         (if d (loop (fx+ j 1) (fx+ (fx* v 10) d)) (values (and (fx> j i) v) j)))))
 
-  ;; The zones RFC 5322 section 4.3 keeps; a military letter means -0000,
-  ;; as the RFC directs, since RFC 822 gave their signs backwards.
+  ;; The zones RFC 5322 section 4.3 keeps. A military letter, or any other
+  ;; name of up to five letters, means -0000, as that section directs:
+  ;; RFC 822 gave the letters' signs backwards, and other names are
+  ;; ambiguous.
   (define obsolete-zones
     '(("UT" . 0) ("GMT" . 0) ("EST" . -18000) ("EDT" . -14400) ("CST" . -21600) ("CDT" . -18000)
       ("MST" . -25200) ("MDT" . -21600) ("PST" . -28800) ("PDT" . -25200)))
@@ -61,16 +63,15 @@
                (values #f i)))]
         [(char-alphabetic? c)
          (let* ([end (let loop ([j i])
-                       (if (and (fx< j (string-length s)) (char-alphabetic? (string-ref s j)) (fx< (fx- j i) 4))
+                       (if (and (fx< j (string-length s)) (char<? (string-ref s j) #\x80)
+                                (char-alphabetic? (string-ref s j)) (fx< (fx- j i) 6))
                            (loop (fx+ j 1))
                            j))]
                 [name (string-upcase (substring s i end))])
            (cond
              [(assoc name obsolete-zones) => (lambda (z) (values (cdr z) end))]
-             [(and (fx= (string-length name) 1) (char<=? #\A (string-ref name 0) #\Z)
-                   (not (char=? (string-ref name 0) #\J)))
-              (values 0 end)]
-             [else (values #f i)]))]
+             [(or (fx= (string-length name) 0) (fx> (string-length name) 5) (string=? name "J")) (values #f i)]
+             [else (values 0 end)]))]
         [else (values #f i)])))
 
   ;; RFC 5322 section 3.3 with the obsolete forms of section 4.3. The parts

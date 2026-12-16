@@ -101,7 +101,10 @@
     (put-string out
       (case (directive-letter-case d)
         [(upper) (string-upcase s)]
-        [(swap) (if (string=? s (string-upcase s)) (string-downcase s) (string-upcase s))]
+        [(swap) (cond
+                  [(string=? s (string-upcase s)) (string-downcase s)]
+                  [(string=? s (string-downcase s)) (string-upcase s)]
+                  [else s])]
         [else s])))
 
   (define (offset-text offset colons)
@@ -206,13 +209,14 @@
   (define (new-parse-state) (make-parse-state #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
 
   ;; Reads the text against the pattern; numbers may have fewer digits
-  ;; than their width and leading spaces, and names match in any case.
-  ;; Returns the value the fields make, or #f.
+  ;; than their width and leading spaces, a width given in the pattern is
+  ;; the most digits read, and names, full or abbreviated as POSIX allows,
+  ;; match in any case. Returns the value the fields make, or #f.
   (define (parse-date-time pattern text)
     (define who 'parse-date-time)
     (unless (string? pattern) (assertion-violationf who "~s is not a string" pattern))
     (unless (string? text) (assertion-violationf who "~s is not a string" text))
-    (let ([st (new-parse-state)] [tn (string-length text)])
+    (let ([st (new-parse-state)] [tn (string-length text)] [width #f])
       (define (skip-spaces j) (if (and (fx< j tn) (char=? (string-ref text j) #\space)) (skip-spaces (fx+ j 1)) j))
       (define (unsigned j most)
         (let loop ([k j] [v 0])
@@ -270,7 +274,7 @@
               (loop (fx+ k 1))
               (and (fx> k j) (cons (substring text j k) k)))))
       (define (set-number! j most setter low high)
-        (let-values ([(v k) (unsigned (skip-spaces j) most)])
+        (let-values ([(v k) (unsigned (skip-spaces j) (or width most))])
           (and v (<= low v high) (begin (setter st v) k))))
       (let ([end
              (let run ([pattern pattern] [j 0])
@@ -283,6 +287,7 @@
                (loop (fx+ i 1) (and (fx< j tn) (char=? (string-ref text j) (string-ref pattern i)) (fx+ j 1)))]
               [else
                (let* ([d (read-directive who pattern (fx+ i 1))] [letter (directive-letter d)] [next (directive-end d)])
+                 (set! width (directive-width d))
                  (cond
                    [(directive-dot? d)
                     (unless (char=? letter #\f) (assertion-violationf who "~s has an unknown directive" pattern))
