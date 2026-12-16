@@ -7,7 +7,7 @@ DEPENDENCIES := $(TEST_DIR)/build/obj/src
 LIBDIRS := src::$(OBJ)/src:$(DEPENDENCIES)
 TESTS := $(sort $(wildcard tests/*-test.sps))
 
-.PHONY: deps build test bench conformance tz-data test262-data clean $(TESTS:%=run/%)
+.PHONY: deps build test bench conformance zones tz-data test262-data clean $(TESTS:%=run/%)
 
 deps:
 	$(MAKE) -C $(TEST_DIR) SCHEME=$(SCHEME) CAP='$(CAP)' build
@@ -31,6 +31,15 @@ $(TESTS:%=run/%): run/%: build
 conformance: build
 	$(CAP) $(SCHEME) -q --libdirs '$(LIBDIRS)' --compile-imported-libraries --optimize-level $(LEVEL) \
 	  --program tests/conformance.sps
+
+ZONEINFO ?= /usr/share/zoneinfo
+ZDUMP ?= zdump
+PYTHON ?= python3
+
+zones: build
+	mkdir -p build/zones
+	$(CAP) $(SCHEME) -q --libdirs '$(LIBDIRS)' --compile-imported-libraries --optimize-level $(LEVEL) \
+	  --program tests/zones.sps $(ZONEINFO) $(ZDUMP) '$(PYTHON)' build/zones
 
 # TZ_SRC is a checkout of https://github.com/eggert/tz at the release the
 # fixtures name; its own zic and zdump build them.
