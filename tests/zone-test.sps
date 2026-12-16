@@ -421,12 +421,23 @@
       (with-environment "TZ" "<+05>-5"
         (lambda () (check-equal? 18000 (time-zone-offset (local-time-zone) (make-instant 0 0)))))
       (with-environment "TZ" "Nowhere/Nothing"
-        (lambda () (check-raises time-zone-not-found-error? (local-time-zone))))))
+        (lambda () (check-equal? (time-zone "UTC") (local-time-zone))))))
   (with-environment "TZ" #f
     (lambda ()
       (check (time-zone? (local-time-zone)))
       (when (and (file-symbolic-link? "/etc/localtime") (file-exists? "/etc/localtime"))
         (check (string? (time-zone-name (local-time-zone))))))))
+
+(test "a TZ that names no zone, or a zone file that cannot be read, gives UTC, as glibc and Go do"
+  (let ([not-a-zone (string-append scratch "/not-a-zone")])
+    (call-with-output-file not-a-zone (lambda (p) (put-string p "not a zone file\n")))
+    (for-each
+      (lambda (tz)
+        (with-environment "TZ" tz
+          (lambda () (check-equal? (list tz (time-zone "UTC")) (list tz (local-time-zone))))))
+      (list "" ":" "Europe/Nowhere" "Asia/Kolkata " "garbage" (string-append scratch "/no-such-file")
+            (string-append ":" scratch "/no-such-file") not-a-zone scratch))
+    (delete-file not-a-zone)))
 
 (test "a zone read from data without a name equals only itself"
   (let ([a (tzif->time-zone (read-file "tests/tz/jiff/asia-tokyo.tzif"))]

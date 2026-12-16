@@ -706,9 +706,14 @@
 
   ;; TZ as POSIX and glibc read it: unset means /etc/localtime, empty means
   ;; UTC, a leading colon or slash names a file, and anything else is a zone
-  ;; name or a POSIX TZ string.
+  ;; name or a POSIX TZ string. A TZ that names no zone, or a zone file that
+  ;; cannot be read, gives UTC, as glibc and Go's time.Local do, so that a
+  ;; program shows times wherever it runs.
   (define (local-time-zone)
     (define who 'local-time-zone)
+    (define (file-zone-or-utc path name)
+      (guard (c [(or (datetime-error? c) (i/o-error? c)) utc])
+        (zone-from-file who path name)))
     (let ([tz (getenv "TZ")])
       (cond
         [(not tz)
@@ -717,17 +722,17 @@
                (or (and name
                         (guard (c [(time-zone-not-found-error? c) #f])
                           (time-zone name)))
-                   (zone-from-file who "/etc/localtime" name)))
+                   (file-zone-or-utc "/etc/localtime" name)))
              utc)]
         [(string=? tz "") utc]
         [else
          (let ([spec (if (char=? (string-ref tz 0) #\:) (substring tz 1 (string-length tz)) tz)])
            (cond
              [(and (fx> (string-length spec) 0) (char=? (string-ref spec 0) #\/))
-              (zone-from-file who spec (or (zone-name-in-path spec) (zone-name-from-link spec)))]
+              (file-zone-or-utc spec (or (zone-name-in-path spec) (zone-name-from-link spec)))]
              [(guard (c [(time-zone-not-found-error? c) #f]) (time-zone spec))]
              [(posix-string->zone-rules spec) => (lambda (rules) (%make-time-zone spec rules #f))]
-             [else (raise-time-zone-not-found who tz "TZ names no zone")]))])))
+             [else utc]))])))
 
   (define (time-zone-offset-seconds zone seconds)
     (let ([rules (time-zone-rules zone)])
