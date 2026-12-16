@@ -63,33 +63,55 @@
 (define range-start (ut-seconds '("Wed" "Jan" "1" "00:00:00" "1800")))
 (define range-end (ut-seconds '("Thu" "Jan" "1" "00:00:00" "2150")))
 
+;; zdump scans each zone's 350 years, a third of a second on a slow
+;; machine, so several run at once, each into a file. The echo holds the
+;; shell's output open until zdump has written its file, so the end of that
+;; output means the file is complete.
+(define zdump-jobs 8)
+
+(define (zdump-file name)
+  (string-append scratch "/zdump-" (list->string (map (lambda (c) (if (char=? c #\/) #\_ c)) (string->list name)))))
+
+(define (start-zdump name)
+  (let-values ([(to-stdin from-stdout from-stderr pid)
+                (open-process-ports
+                  (format "'~a' -v -c 1800,2150 '~a/~a' > '~a'; echo" zdump zoneinfo name (zdump-file name))
+                  (buffer-mode block) (native-transcoder))])
+    (close-port to-stdin)
+    (lambda () (get-string-all from-stdout) (close-port from-stdout) (close-port from-stderr))))
+
+(define (run-zdumps names)
+  (let loop ([waiting names] [running '()])
+    (cond
+      [(and (pair? waiting) (< (length running) zdump-jobs))
+       (loop (cdr waiting) (append running (list (start-zdump (car waiting)))))]
+      [(pair? running) ((car running)) (loop waiting (cdr running))])))
+
 ;; Each line of zdump -v that names an offset from 1800 to 2150: (seconds
 ;; offset abbreviation dst?), in order. Older zdump writes UTC where newer
 ;; writes UT, and newer adds lines at the ends of its time range.
-(define (zdump-lines path)
-  (let-values ([(to-stdin from-stdout from-stderr pid)
-                (open-process-ports (format "'~a' -v -c 1800,2150 '~a'" zdump path)
-                  (buffer-mode block) (native-transcoder))])
-    (close-port to-stdin)
-    (let loop ([lines '()])
-      (let ([line (get-line from-stdout)])
-        (if (eof-object? line)
-            (begin (close-port from-stdout) (close-port from-stderr) (reverse lines))
-            (let ([at (or (string-index line " UT = ") (string-index line " UTC = "))]
-                  [right (split line #\space)])
-              (if (not (and at (> (length right) 3) (string-index (list-ref right (- (length right) 1)) "gmtoff=")))
-                  (loop lines)
-                  (let* ([left (split (substring line 0 at) #\space)]
-                         [words (list-tail left (- (length left) 5))]
-                         [year (string->number (list-ref words 4))]
-                         [t (if (and year (<= 1799 year 2150)) (ut-seconds words) range-end)]
-                         [n (length right)]
-                         [field (lambda (k skip) (let ([w (list-ref right (- n k))]) (substring w skip (string-length w))))])
-                    (if (and (>= t range-start) (< t range-end))
-                        (loop (cons (list t (string->number (field 1 7)) (list-ref right (- n 3))
-                                          (string=? (field 2 6) "1"))
-                                    lines))
-                        (loop lines))))))))))
+(define (zdump-lines name)
+  (call-with-input-file (zdump-file name)
+    (lambda (from-zdump)
+      (let loop ([lines '()])
+        (let ([line (get-line from-zdump)])
+          (if (eof-object? line)
+              (reverse lines)
+              (let ([at (or (string-index line " UT = ") (string-index line " UTC = "))]
+                    [right (split line #\space)])
+                (if (not (and at (> (length right) 3) (string-index (list-ref right (- (length right) 1)) "gmtoff=")))
+                    (loop lines)
+                    (let* ([left (split (substring line 0 at) #\space)]
+                           [words (list-tail left (- (length left) 5))]
+                           [year (string->number (list-ref words 4))]
+                           [t (if (and year (<= 1799 year 2150)) (ut-seconds words) range-end)]
+                           [n (length right)]
+                           [field (lambda (k skip) (let ([w (list-ref right (- n k))]) (substring w skip (string-length w))))])
+                      (if (and (>= t range-start) (< t range-end))
+                          (loop (cons (list t (string->number (field 1 7)) (list-ref right (- n 3))
+                                            (string=? (field 2 6) "1"))
+                                      lines))
+                          (loop lines)))))))))))
 
 ;; A fixed sequence, so each run checks the same instants.
 (define seed 1)
@@ -129,6 +151,8 @@
 (define without-transitions '())
 (define python-queries (string-append scratch "/python-queries.txt"))
 
+(run-zdumps names)
+
 (call-with-output-file python-queries
   (lambda (queries)
     (for-each
@@ -136,7 +160,7 @@
         (let* ([path (string-append zoneinfo "/" name)]
                [zone (tzif->time-zone (read-bytes path) name)]
                [rules (bytevector->zone-rules (read-bytes path))]
-               [lines (zdump-lines path)])
+               [lines (zdump-lines name)])
           (for-each
             (lambda (line)
               (let ([t (car line)])
