@@ -2,7 +2,7 @@
   (export &datetime datetime-error? &time-zone-not-found time-zone-not-found-error?
           time-zone-not-found-name
 
-          time-unit rounding-mode disambiguation offset-conflict
+          time-unit rounding-mode disambiguation offset-conflict rounding make-rounding rounding?
 
           instant? make-instant instant-seconds instant-nanosecond current-instant
           time-utc->instant instant->time-utc
@@ -101,4 +101,42 @@
                                      (if match (cdr match) 0)))
                                  units)])
                #'(let* ([t value] ...) (make-span field ...)))))]
-        [_ (syntax-violation 'span "expected (span [unit value] ...)" x)]))))
+        [_ (syntax-violation 'span "expected (span [unit value] ...)" x)])))
+
+  ;; (rounding [smallest day] [mode half-even]) names units and modes as
+  ;; written, so a misspelt one fails where the form is written; the
+  ;; increment is an expression.
+  (define-syntax rounding
+    (lambda (x)
+      (define fields '(largest smallest mode increment))
+      (define units '(year month week day hour minute second millisecond microsecond nanosecond))
+      (define modes '(ceil floor expand trunc half-ceil half-floor half-expand half-trunc half-even))
+      (syntax-case x ()
+        [(k [field value] ...)
+         (let ([names (map syntax->datum #'(field ...))])
+           (for-each
+             (lambda (f name v)
+               (unless (memq name fields)
+                 (syntax-violation 'rounding (format "~s is not one of ~s" name fields) x f))
+               (when (memq name '(largest smallest))
+                 (unless (and (identifier? v) (memq (syntax->datum v) units))
+                   (syntax-violation 'rounding (format "expected one of ~s" units) x v)))
+               (when (eq? name 'mode)
+                 (unless (and (identifier? v) (memq (syntax->datum v) modes))
+                   (syntax-violation 'rounding (format "expected one of ~s" modes) x v))))
+             #'(field ...) names #'(value ...))
+           (let loop ([names names])
+             (when (pair? names)
+               (when (memq (car names) (cdr names))
+                 (syntax-violation 'rounding (format "~s appears twice" (car names)) x))
+               (loop (cdr names))))
+           (let ([setting (lambda (name)
+                            (let ([match (assq name (map cons names #'(value ...)))])
+                              (cond
+                                [(not match) #'#f]
+                                [(eq? name 'increment) (cdr match)]
+                                [else (with-syntax ([v (cdr match)]) #''v)])))])
+             (with-syntax ([largest (setting 'largest)] [smallest (setting 'smallest)]
+                           [mode (setting 'mode)] [increment (setting 'increment)])
+               #'(make-rounding largest smallest mode increment))))]
+        [_ (syntax-violation 'rounding "expected (rounding [setting value] ...)" x)]))))

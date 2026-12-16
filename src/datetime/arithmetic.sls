@@ -1,5 +1,6 @@
 (library (datetime arithmetic)
-  (export instant-add instant-subtract instant-until instant-since instant-round instant-difference
+  (export make-rounding rounding?
+          instant-add instant-subtract instant-until instant-since instant-round instant-difference
           plain-date-add plain-date-subtract plain-date-until plain-date-since
           plain-time-add plain-time-subtract plain-time-until plain-time-since plain-time-round
           plain-date-time-add plain-date-time-subtract plain-date-time-until plain-date-time-since
@@ -450,26 +451,65 @@
         (when maximum (increment-dividing who increment maximum #f)))
       (values largest (if since? (negate-mode mode) mode))))
 
+  ;; A field of #f takes the default of the procedure the settings are
+  ;; given to, as Temporal's options do: until and since truncate, round
+  ;; rounds half away from zero.
+  (define-record-type (rounding-settings %make-rounding rounding?)
+    (sealed #t)
+    (fields (immutable largest %rounding-largest) (immutable smallest %rounding-smallest)
+            (immutable mode %rounding-mode) (immutable increment %rounding-increment)))
+
+  ;; Checks that hold whatever the settings are given to. An increment's
+  ;; bound depends on the procedure: instant-round takes 864 seconds, which
+  ;; divide a day, where plain-time-round takes only divisors of a minute.
+  (define (make-rounding largest smallest mode increment)
+    (define who 'make-rounding)
+    (unless (or (not largest) (time-unit? largest))
+      (assertion-violationf who "~s is not a time unit or #f" largest))
+    (unless (or (not smallest) (time-unit? smallest))
+      (assertion-violationf who "~s is not a time unit or #f" smallest))
+    (when mode (check-rounding-mode who mode))
+    (when increment (check-increment who increment))
+    (when (and largest smallest (not (eq? (larger-unit largest smallest) largest)))
+      (assertion-violationf who "largest unit ~s is smaller than smallest unit ~s" largest smallest))
+    (%make-rounding largest smallest mode increment))
+
+  (define default-rounding (%make-rounding #f #f #f #f))
+
+  (define (check-rounding who r)
+    (unless (rounding? r) (assertion-violationf who "~s is not rounding settings" r)))
+
   (define-syntax define-difference
     (syntax-rules ()
       [(_ (until since) check smallest-default compute)
        (begin
+         (define (settings who r k)
+           (check-rounding who r)
+           (k (%rounding-largest r) (or (%rounding-smallest r) smallest-default) (or (%rounding-mode r) 'trunc)
+              (or (%rounding-increment r) 1)))
          (define until
            (case-lambda
-             [(a b) (until a b #f smallest-default 'trunc 1)]
-             [(a b largest) (until a b largest smallest-default 'trunc 1)]
-             [(a b largest smallest) (until a b largest smallest 'trunc 1)]
-             [(a b largest smallest mode increment)
+             [(a b) (until a b default-rounding)]
+             [(a b r)
               (check 'until a) (check 'until b)
-              (compute 'until a b largest smallest mode increment #f)]))
+              (settings 'until r
+                (lambda (largest smallest mode increment)
+                  (compute 'until a b largest smallest mode increment #f)))]))
          (define since
            (case-lambda
-             [(a b) (since a b #f smallest-default 'trunc 1)]
-             [(a b largest) (since a b largest smallest-default 'trunc 1)]
-             [(a b largest smallest) (since a b largest smallest 'trunc 1)]
-             [(a b largest smallest mode increment)
+             [(a b) (since a b default-rounding)]
+             [(a b r)
               (check 'since a) (check 'since b)
-              (negate-span (compute 'since a b largest smallest mode increment #t))])))]))
+              (settings 'since r
+                (lambda (largest smallest mode increment)
+                  (negate-span (compute 'since a b largest smallest mode increment #t))))])))]))
+
+  ;; round takes no largest unit and needs a smallest one.
+  (define (round-arguments who r k)
+    (check-rounding who r)
+    (when (%rounding-largest r) (assertion-violationf who "~s gives a largest unit, which rounding does not take" r))
+    (unless (%rounding-smallest r) (assertion-violationf who "~s gives no smallest unit" r))
+    (k (%rounding-smallest r) (or (%rounding-mode r) 'half-expand) (or (%rounding-increment r) 1)))
 
   (define-syntax define-subtract
     (syntax-rules ()
@@ -516,18 +556,15 @@
             (round-to-increment (- (instant-ns b) (instant-ns a)) (* increment (unit-nanoseconds smallest)) mode))
           largest))))
 
-  (define instant-round
-    (case-lambda
-      [(i smallest) (instant-round i smallest 'half-expand 1)]
-      [(i smallest mode increment)
-       (define who 'instant-round)
-       (check-instant who i)
-       (unless (and (time-unit? smallest) (clock-unit? smallest))
-         (assertion-violationf who "~s is not a unit from hour to nanosecond" smallest))
-       (check-rounding-mode who mode)
-       (check-increment who increment)
-       (increment-dividing who increment (quotient day-ns (unit-nanoseconds smallest)) #t)
-       (ns->instant who (round-as-if-positive (instant-ns i) (* increment (unit-nanoseconds smallest)) mode))]))
+  (define (instant-round i r)
+    (define who 'instant-round)
+    (check-instant who i)
+    (round-arguments who r
+      (lambda (smallest mode increment)
+        (unless (clock-unit? smallest)
+          (assertion-violationf who "~s is not a unit from hour to nanosecond" smallest))
+        (increment-dividing who increment (quotient day-ns (unit-nanoseconds smallest)) #t)
+        (ns->instant who (round-as-if-positive (instant-ns i) (* increment (unit-nanoseconds smallest)) mode)))))
 
   (define (plain-date-add d amount)
     (define who 'plain-date-add)
@@ -569,11 +606,9 @@
               (* increment (unit-nanoseconds smallest)) mode))
           largest))))
 
-  (define (round-settings who smallest mode increment allow-day?)
-    (unless (and (time-unit? smallest) (or (clock-unit? smallest) (and allow-day? (eq? smallest 'day))))
+  (define (round-settings who smallest increment allow-day?)
+    (unless (or (clock-unit? smallest) (and allow-day? (eq? smallest 'day)))
       (assertion-violationf who "~s is not a unit to round to here" smallest))
-    (check-rounding-mode who mode)
-    (check-increment who increment)
     (if (eq? smallest 'day)
         (increment-dividing who increment 1 #t)
         (increment-dividing who increment (unit-maximum smallest) #f)))
@@ -592,14 +627,13 @@
            [higher (if larger (* (quotient ns-of-day larger) larger) 0)])
       (+ higher (round-to-increment (- ns-of-day higher) (* increment (unit-nanoseconds unit)) mode))))
 
-  (define plain-time-round
-    (case-lambda
-      [(t smallest) (plain-time-round t smallest 'half-expand 1)]
-      [(t smallest mode increment)
-       (define who 'plain-time-round)
-       (check-plain-time who t)
-       (round-settings who smallest mode increment #f)
-       (nanoseconds->plain-time (mod (round-time (time-of-day-ns t) smallest increment mode) day-ns))]))
+  (define (plain-time-round t r)
+    (define who 'plain-time-round)
+    (check-plain-time who t)
+    (round-arguments who r
+      (lambda (smallest mode increment)
+        (round-settings who smallest increment #f)
+        (nanoseconds->plain-time (mod (round-time (time-of-day-ns t) smallest increment mode) day-ns)))))
 
   (define (date-time-date dt)
     (%make-plain-date (%plain-date-time-year dt) (%plain-date-time-month dt) (%plain-date-time-day dt)))
@@ -637,14 +671,13 @@
             (date-time-date b) (date-time-ns-of-day b) largest increment smallest mode)
           largest))))
 
-  (define plain-date-time-round
-    (case-lambda
-      [(dt smallest) (plain-date-time-round dt smallest 'half-expand 1)]
-      [(dt smallest mode increment)
-       (define who 'plain-date-time-round)
-       (check-plain-date-time who dt)
-       (round-settings who smallest mode increment #t)
-       (make-date-time who (date-time-date dt) (round-time (date-time-ns-of-day dt) smallest increment mode))]))
+  (define (plain-date-time-round dt r)
+    (define who 'plain-date-time-round)
+    (check-plain-date-time who dt)
+    (round-arguments who r
+      (lambda (smallest mode increment)
+        (round-settings who smallest increment #t)
+        (make-date-time who (date-time-date dt) (round-time (date-time-ns-of-day dt) smallest increment mode)))))
 
   (define (zoned who ns zone) (make-zoned-from-seconds (ns->instant who ns) zone))
 
@@ -723,28 +756,27 @@
     (check-time-zone 'zoned-date-time-with-time-zone zone)
     (make-zoned-from-seconds (%zoned-date-time-instant z) zone))
 
-  (define zoned-date-time-round
-    (case-lambda
-      [(z smallest) (zoned-date-time-round z smallest 'half-expand 1)]
-      [(z smallest mode increment)
-       (define who 'zoned-date-time-round)
-       (check-zoned-date-time who z)
-       (round-settings who smallest mode increment #t)
-       (let ([zone (%zoned-date-time-time-zone z)] [ns (zoned-ns z)])
-         (if (and (eq? smallest 'nanosecond) (= increment 1))
-             z
-             (let ([dt (zoned-date-time->plain-date-time z)])
-               (zoned who
-                 (if (eq? smallest 'day)
-                     (let* ([today (date-time-date dt)]
-                            [start (start-of-day-ns who zone today)]
-                            [end (start-of-day-ns who zone (date-plus-days who today 1))]
-                            [ns (if (>= ns end) (- end 1) ns)])
-                       (+ start (round-to-increment (- ns start) (- end start) mode)))
-                     (let ([rounded (make-date-time who (date-time-date dt)
-                                      (round-time (date-time-ns-of-day dt) smallest increment mode))])
-                       (prefer-offset who zone rounded (%zoned-date-time-offset z))))
-                 zone))))]))
+  (define (zoned-date-time-round z r)
+    (define who 'zoned-date-time-round)
+    (check-zoned-date-time who z)
+    (round-arguments who r
+      (lambda (smallest mode increment)
+        (round-settings who smallest increment #t)
+        (let ([zone (%zoned-date-time-time-zone z)] [ns (zoned-ns z)])
+          (if (and (eq? smallest 'nanosecond) (= increment 1))
+              z
+              (let ([dt (zoned-date-time->plain-date-time z)])
+                (zoned who
+                  (if (eq? smallest 'day)
+                      (let* ([today (date-time-date dt)]
+                             [start (start-of-day-ns who zone today)]
+                             [end (start-of-day-ns who zone (date-plus-days who today 1))]
+                             [ns (if (>= ns end) (- end 1) ns)])
+                        (+ start (round-to-increment (- ns start) (- end start) mode)))
+                      (let ([rounded (make-date-time who (date-time-date dt)
+                                       (round-time (date-time-ns-of-day dt) smallest increment mode))])
+                        (prefer-offset who zone rounded (%zoned-date-time-offset z))))
+                  zone)))))))
 
   ;; Temporal's InterpretISODateTimeOffset with offset "prefer" and
   ;; disambiguation "compatible": keep the offset when the zone allows it.
@@ -787,19 +819,17 @@
 
   (define span-round
     (case-lambda
-      [(s smallest) (span-round s smallest #f 'half-expand 1 #f)]
-      [(s smallest largest) (span-round s smallest largest 'half-expand 1 #f)]
-      [(s smallest largest mode increment) (span-round s smallest largest mode increment #f)]
-      [(s smallest largest mode increment relative)
+      [(s r) (span-round s r #f)]
+      [(s r relative)
        (define who 'span-round)
        (check-span who s)
-       (check-unit who smallest)
-       (unless (or (not largest) (time-unit? largest))
-         (assertion-violationf who "~s is not a time unit" largest))
-       (check-rounding-mode who mode)
-       (check-increment who increment)
+       (check-rounding who r)
        (check-relative-to who relative)
-       (let* ([existing (span-default-largest-unit s)]
+       (let* ([smallest (or (%rounding-smallest r) 'nanosecond)]
+              [largest (%rounding-largest r)]
+              [mode (or (%rounding-mode r) 'half-expand)]
+              [increment (or (%rounding-increment r) 1)]
+              [existing (span-default-largest-unit s)]
               [largest (or largest (larger-unit existing smallest))])
          (unless (eq? (larger-unit largest smallest) largest)
            (assertion-violationf who "largest unit ~s is smaller than smallest unit ~s" largest smallest))
@@ -942,4 +972,23 @@
   (define-duration-comparison duration<? <)
   (define-duration-comparison duration<=? <=)
   (define-duration-comparison duration>? >)
-  (define-duration-comparison duration>=? >=))
+  (define-duration-comparison duration>=? >=)
+
+  (record-type-equal-procedure (record-type-descriptor rounding-settings)
+    (lambda (a b equal?)
+      (and (eq? (%rounding-largest a) (%rounding-largest b)) (eq? (%rounding-smallest a) (%rounding-smallest b))
+           (eq? (%rounding-mode a) (%rounding-mode b)) (eqv? (%rounding-increment a) (%rounding-increment b)))))
+
+  (record-type-hash-procedure (record-type-descriptor rounding-settings)
+    (lambda (r hash)
+      (fold-left (lambda (h v) (fxlogxor (fx* (fxlogand h #xFFFFFF) 31) (hash v))) 17
+        (list (%rounding-largest r) (%rounding-smallest r) (%rounding-mode r) (%rounding-increment r)))))
+
+  (record-writer (record-type-descriptor rounding-settings)
+    (lambda (r port write)
+      (put-string port "#<rounding")
+      (for-each
+        (lambda (name value) (when value (fprintf port " [~a ~a]" name value)))
+        '(largest smallest mode increment)
+        (list (%rounding-largest r) (%rounding-smallest r) (%rounding-mode r) (%rounding-increment r)))
+      (put-string port ">"))))

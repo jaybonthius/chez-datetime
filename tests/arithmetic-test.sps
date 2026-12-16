@@ -20,43 +20,53 @@
   (check-equal? (date "2020-01-01") (plain-date-add (date "2020-01-01") (make-duration 86399 0))))
 
 (test "differences across month ends and leap days"
-  (check-equal? "P28D" (iso (plain-date-until (date "2019-01-31") (date "2019-02-28") (time-unit month))))
-  (check-equal? "P1M1D" (iso (plain-date-until (date "2019-01-31") (date "2019-03-01") (time-unit month))))
-  (check-equal? "P11M30D" (iso (plain-date-until (date "2020-02-29") (date "2021-02-28") (time-unit year))))
-  (check-equal? "P1Y1D" (iso (plain-date-until (date "2020-02-29") (date "2021-03-01") (time-unit year))))
-  (check-equal? "P11M28D" (iso (plain-date-since (date "2021-02-28") (date "2020-02-29") (time-unit year))))
-  (check-equal? "P10W4D" (iso (plain-date-until (date "2020-01-01") (date "2020-03-15") (time-unit week))))
+  (check-equal? "P28D" (iso (plain-date-until (date "2019-01-31") (date "2019-02-28") (rounding [largest month]))))
+  (check-equal? "P1M1D" (iso (plain-date-until (date "2019-01-31") (date "2019-03-01") (rounding [largest month]))))
+  (check-equal? "P11M30D" (iso (plain-date-until (date "2020-02-29") (date "2021-02-28") (rounding [largest year]))))
+  (check-equal? "P1Y1D" (iso (plain-date-until (date "2020-02-29") (date "2021-03-01") (rounding [largest year]))))
+  (check-equal? "P11M28D" (iso (plain-date-since (date "2021-02-28") (date "2020-02-29") (rounding [largest year]))))
+  (check-equal? "P10W4D" (iso (plain-date-until (date "2020-01-01") (date "2020-03-15") (rounding [largest week]))))
   (check-equal? "P74D" (iso (plain-date-until (date "2020-01-01") (date "2020-03-15")))))
 
 (test "differences round to the smallest unit relative to the start"
   (check-equal? "P3M"
-    (iso (plain-date-until (date "2020-01-01") (date "2020-03-17") (time-unit year) (time-unit month)
-           (rounding-mode half-expand) 1)))
+    (iso (plain-date-until (date "2020-01-01") (date "2020-03-17")
+           (rounding [largest year] [smallest month] [mode half-expand]))))
   (check-equal? "P3M"
-    (iso (plain-date-since (date "2020-03-17") (date "2020-01-01") #f (time-unit month) (rounding-mode half-expand) 1)))
+    (iso (plain-date-since (date "2020-03-17") (date "2020-01-01") (rounding [smallest month] [mode half-expand]))))
   (check-equal? "P4Y"
-    (iso (plain-date-until (date "2020-01-01") (date "2023-06-01") (time-unit year) (time-unit year)
-           (rounding-mode half-expand) 2)))
+    (iso (plain-date-until (date "2020-01-01") (date "2023-06-01")
+           (rounding [largest year] [smallest year] [mode half-expand] [increment 2]))))
   (check-equal? "P1Y2M2DT23H"
-    (iso (plain-date-time-until (date-time "2020-01-01T10:00") (date-time "2021-03-04T09:00") (time-unit year))))
+    (iso (plain-date-time-until (date-time "2020-01-01T10:00") (date-time "2021-03-04T09:00") (rounding [largest year]))))
   (check-equal? "P14M3D"
-    (iso (plain-date-time-since (date-time "2021-03-04T09:00") (date-time "2020-01-01T10:00") (time-unit month)
-           (time-unit day) (rounding-mode half-expand) 1)))
+    (iso (plain-date-time-since (date-time "2021-03-04T09:00") (date-time "2020-01-01T10:00")
+           (rounding [largest month] [smallest day] [mode half-expand]))))
   (check-equal? "-PT22H" (iso (plain-time-until (make-plain-time 23 0) (make-plain-time 1 0))))
   (check-equal? "PT25H30M"
     (iso (instant-until (rfc3339->instant "2026-01-01T00:00:00Z") (rfc3339->instant "2026-01-02T01:30:00.5Z")
-           (time-unit hour) (time-unit minute) (rounding-mode half-expand) 1))))
+           (rounding [largest hour] [smallest minute] [mode half-expand])))))
 
 (test "settings that do not fit together are refused"
-  (check-raises assertion-violation? (plain-date-until (date "2020-01-01") (date "2021-01-01") (time-unit day) (time-unit month)))
-  (check-raises assertion-violation? (plain-date-until (date "2020-01-01") (date "2021-01-01") (time-unit hour)))
+  (check-raises assertion-violation? (rounding [largest day] [smallest month]))
+  (check-raises assertion-violation? (plain-date-until (date "2020-01-01") (date "2021-01-01") (rounding [largest hour])))
   (check-raises assertion-violation?
-    (plain-time-until (make-plain-time 0 0) (make-plain-time 1 0) #f (time-unit minute) (rounding-mode trunc) 7))
+    (plain-time-until (make-plain-time 0 0) (make-plain-time 1 0) (rounding [smallest minute] [increment 7])))
   (check-raises assertion-violation?
-    (plain-time-until (make-plain-time 0 0) (make-plain-time 1 0) #f (time-unit minute) (rounding-mode trunc) 60))
-  (check-raises assertion-violation?
-    (plain-time-until (make-plain-time 0 0) (make-plain-time 1 0) #f (time-unit minute) 'nearest 1))
-  (check-raises assertion-violation? (instant-until (make-instant 0 0) (make-instant 1 0) (time-unit day))))
+    (plain-time-until (make-plain-time 0 0) (make-plain-time 1 0) (rounding [smallest minute] [increment 60])))
+  (check (rounding? (rounding [smallest minute] [increment 60])))
+  (check-raises assertion-violation? (make-rounding #f 'minute 'nearest 1))
+  (check-raises assertion-violation? (make-rounding 'days #f #f #f))
+  (check-raises assertion-violation? (make-rounding #f #f #f 0))
+  (check-raises assertion-violation? (plain-time-until (make-plain-time 0 0) (make-plain-time 1 0) 'minute))
+  (check-raises assertion-violation? (instant-until (make-instant 0 0) (make-instant 1 0) (rounding [largest day])))
+  (check-raises assertion-violation? (instant-round (make-instant 0 0) (rounding [largest hour] [smallest minute])))
+  (check-raises assertion-violation? (instant-round (make-instant 0 0) (rounding [mode floor])))
+  (check-equal? (span [hours 25]) (span-round (span [hours 25]) (rounding [mode floor])))
+  (check-equal? (make-rounding 'year 'month 'half-even 1) (rounding [smallest month] [largest year] [mode half-even] [increment 1]))
+  (check-equal? (equal-hash (make-rounding 'year 'month #f #f)) (equal-hash (rounding [largest year] [smallest month])))
+  (check-equal? "#<rounding [largest year] [smallest month]>"
+    (with-output-to-string (lambda () (write (rounding [largest year] [smallest month]))))))
 
 (test "rounding modes against units"
   (for-each
@@ -64,7 +74,7 @@
       (check-equal? (cons mode expected)
         (cons mode
           (map (lambda (minutes)
-                 (span-hours (span-round (span [minutes minutes]) (time-unit hour) #f mode 1)))
+                 (span-hours (span-round (span [minutes minutes]) (make-rounding #f 'hour mode #f))))
                '(90 150 72 108 -90 -150 -72 -108)))))
     '(ceil floor expand trunc half-ceil half-floor half-expand half-trunc half-even)
     '((2 3 2 2 -1 -2 -1 -1) (1 2 1 1 -2 -3 -2 -2) (2 3 2 2 -2 -3 -2 -2) (1 2 1 1 -1 -2 -1 -1)
@@ -76,23 +86,24 @@
     (lambda (mode positive negative)
       (check-equal? (list mode positive negative)
         (list mode
-          (instant->rfc3339 (instant-round (rfc3339->instant "2026-01-01T00:00:00.5Z") (time-unit second) mode 1))
-          (instant->rfc3339 (instant-round (rfc3339->instant "1969-12-31T23:59:58.5Z") (time-unit second) mode 1)))))
+          (instant->rfc3339 (instant-round (rfc3339->instant "2026-01-01T00:00:00.5Z") (make-rounding #f 'second mode #f)))
+          (instant->rfc3339 (instant-round (rfc3339->instant "1969-12-31T23:59:58.5Z") (make-rounding #f 'second mode #f))))))
     '(ceil floor half-expand half-even trunc)
     '("2026-01-01T00:00:01Z" "2026-01-01T00:00:00Z" "2026-01-01T00:00:01Z" "2026-01-01T00:00:00Z" "2026-01-01T00:00:00Z")
     '("1969-12-31T23:59:59Z" "1969-12-31T23:59:58Z" "1969-12-31T23:59:59Z" "1969-12-31T23:59:58Z" "1969-12-31T23:59:58Z"))
-  (check-raises assertion-violation? (instant-round (make-instant 0 0) (time-unit minute) (rounding-mode trunc) 7))
-  (check-raises assertion-violation? (instant-round (make-instant 0 0) (time-unit day))))
+  (check-raises assertion-violation? (instant-round (make-instant 0 0) (rounding [smallest minute] [increment 7])))
+  (check-raises assertion-violation? (instant-round (make-instant 0 0) (rounding [smallest day])))
+  (check-equal? (make-instant 0 0) (instant-round (make-instant 3600 0) (rounding [smallest hour] [increment 24]))))
 
 (test "times and date-times round with increments"
   (for-each
     (lambda (mode expected)
       (check-equal? expected
-        (plain-time->iso8601 (plain-time-round (make-plain-time 10 22 30) (time-unit minute) mode 15))))
+        (plain-time->iso8601 (plain-time-round (make-plain-time 10 22 30) (make-rounding #f 'minute mode 15)))))
     '(ceil floor half-expand half-even trunc)
     '("10:30:00" "10:15:00" "10:30:00" "10:30:00" "10:15:00"))
-  (check-equal? (date-time "2027-01-01T00:00") (plain-date-time-round (date-time "2026-12-31T12:00") (time-unit day)))
-  (check-equal? (make-plain-time 0 0) (plain-time-round (make-plain-time 23 59 59) (time-unit minute))))
+  (check-equal? (date-time "2027-01-01T00:00") (plain-date-time-round (date-time "2026-12-31T12:00") (rounding [smallest day])))
+  (check-equal? (make-plain-time 0 0) (plain-time-round (make-plain-time 23 59 59) (rounding [smallest minute]))))
 
 (test "times wrap around midnight"
   (check-equal? (make-plain-time 2 0) (plain-time-add (make-plain-time 23 0) (span [hours 3])))
@@ -100,15 +111,15 @@
 
 (test "spans add and round without a date only in exact units"
   (check-equal? "PT25H" (iso (span+ (span [hours 20]) (span [hours 5]))))
-  (check-equal? "PT2H5M" (iso (span-round (span [minutes 125]) (time-unit nanosecond) (time-unit hour))))
-  (check-equal? "P1DT1H" (iso (span-round (span [hours 25]) (time-unit hour) (time-unit day))))
+  (check-equal? "PT2H5M" (iso (span-round (span [minutes 125]) (rounding [largest hour]))))
+  (check-equal? "P1DT1H" (iso (span-round (span [hours 25]) (rounding [smallest hour] [largest day]))))
   (check-raises assertion-violation? (span+ (span [months 1]) (span [days 1])))
-  (check-raises assertion-violation? (span-round (span [months 1]) (time-unit day)))
+  (check-raises assertion-violation? (span-round (span [months 1]) (rounding [smallest day])))
   (check-raises assertion-violation? (span-total (span [days 1]) (time-unit month)))
   (check-equal? 49/24 (span-total (span [hours 49]) (time-unit day))))
 
 (test "spans relative to a date"
-  (check-equal? "P2D" (iso (span-round (span [hours 47]) (time-unit day) #f (rounding-mode half-expand) 1 (date "2026-03-07"))))
+  (check-equal? "P2D" (iso (span-round (span [hours 47]) (rounding [smallest day]) (date "2026-03-07"))))
   (check-equal? 3/2 (span-total (span [days 45]) (time-unit month) (date "2026-01-15")))
   (check-equal? -1 (span-compare (span [months 1]) (span [days 30]) (date "2026-02-01")))
   (check-equal? 1 (span-compare (span [months 1]) (span [days 30]) (date "2026-01-01")))
@@ -132,24 +143,24 @@
   (check-raises assertion-violation? (instant-add (make-instant 0 0) (span [days 1]))))
 
 (test "rounding a time counts half-even's increments from the next larger unit"
-  (check-equal? (make-plain-time 0 1 40) (plain-time-round (make-plain-time 0 1 50) (time-unit second) (rounding-mode half-even) 20))
-  (check-equal? (make-plain-time 1 40) (plain-time-round (make-plain-time 1 30) (time-unit minute) (rounding-mode half-even) 20))
+  (check-equal? (make-plain-time 0 1 40) (plain-time-round (make-plain-time 0 1 50) (rounding [smallest second] [mode half-even] [increment 20])))
+  (check-equal? (make-plain-time 1 40) (plain-time-round (make-plain-time 1 30) (rounding [smallest minute] [mode half-even] [increment 20])))
   (check-equal? (make-plain-time 17 13 17 639873048)
-    (plain-time-round (make-plain-time 17 13 17 639873052) (time-unit nanosecond) (rounding-mode half-even) 8))
+    (plain-time-round (make-plain-time 17 13 17 639873052) (rounding [smallest nanosecond] [mode half-even] [increment 8])))
   (check-equal? (date-time "2026-01-01T01:40")
-    (plain-date-time-round (date-time "2026-01-01T01:30") (time-unit minute) (rounding-mode half-even) 20))
+    (plain-date-time-round (date-time "2026-01-01T01:30") (rounding [smallest minute] [mode half-even] [increment 20])))
   (check-equal? (date-time "2026-01-02T00:00")
-    (plain-date-time-round (date-time "2026-01-01T23:59:50") (time-unit minute) (rounding-mode half-even) 20))
+    (plain-date-time-round (date-time "2026-01-01T23:59:50") (rounding [smallest minute] [mode half-even] [increment 20])))
   (check-equal? (make-instant 100 0)
     (zoned-date-time-instant
       (zoned-date-time-round (instant->zoned-date-time (make-instant 110 0) (time-zone "UTC"))
-        (time-unit second) (rounding-mode half-even) 20))))
+        (rounding [smallest second] [mode half-even] [increment 20])))))
 
 (test "errors from inside a difference name the procedure called"
   (let ([max-dt (date-time "+275760-09-13T00:00")] [min-dt (date-time "-271821-04-19T00:00:00.000000001")])
     (check-equal? 'plain-date-time-until
       (guard (c [(datetime-error? c) (condition-who c)])
-        (plain-date-time-until max-dt min-dt (time-unit year) (time-unit month) (rounding-mode ceil) 1)))
+        (plain-date-time-until max-dt min-dt (rounding [largest year] [smallest month] [mode ceil]))))
     (check-equal? 'span-round
       (guard (c [(datetime-error? c) (condition-who c)])
-        (span-round (span [years 1]) (time-unit month) (time-unit year) (rounding-mode ceil) 1 (date "+275760-09-13"))))))
+        (span-round (span [years 1]) (rounding [smallest month] [largest year] [mode ceil]) (date "+275760-09-13"))))))

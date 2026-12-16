@@ -133,16 +133,16 @@
 
 (test "differences in days follow the zone's days, in hours its instants"
   (let ([start (in-new-york "2026-03-08T00:00")] [end (in-new-york "2026-03-09T00:00")])
-    (check-equal? "P1D" (span->iso8601 (zoned-date-time-until start end (time-unit day))))
-    (check-equal? "PT23H" (span->iso8601 (zoned-date-time-until start end (time-unit hour))))
+    (check-equal? "P1D" (span->iso8601 (zoned-date-time-until start end (rounding [largest day]))))
+    (check-equal? "PT23H" (span->iso8601 (zoned-date-time-until start end (rounding [largest hour]))))
     (check-equal? "PT23H" (span->iso8601 (zoned-date-time-until start end)))
-    (check-equal? "P1DT1H" (span->iso8601 (zoned-date-time-until start (in-new-york "2026-03-09T01:00") (time-unit day)))))
+    (check-equal? "P1DT1H" (span->iso8601 (zoned-date-time-until start (in-new-york "2026-03-09T01:00") (rounding [largest day])))))
   (check-equal? "P1DT1H"
     (span->iso8601 (zoned-date-time-until (in-new-york "2026-10-31T01:30") (resolve "2026-11-01T01:30" (disambiguation later))
-                     (time-unit day))))
+                     (rounding [largest day]))))
   (check-raises assertion-violation?
     (zoned-date-time-until (in-new-york "2026-01-01T00:00")
-      (instant->zoned-date-time (make-instant 1800000000 0) (time-zone "UTC")) (time-unit day)))
+      (instant->zoned-date-time (make-instant 1800000000 0) (time-zone "UTC")) (rounding [largest day])))
   (check-equal? "PT10H"
     (span->iso8601 (zoned-date-time-until (in-new-york "2026-01-01T00:00")
                      (zoned-date-time-with-time-zone (in-new-york "2026-01-01T10:00") (time-zone "UTC"))))))
@@ -155,17 +155,17 @@
 
 (test "rounding a zoned date-time to the day uses that day's length"
   (check-equal? "2026-03-08T00:00:00-05:00[America/New_York]"
-    (text (zoned-date-time-round (in-new-york "2026-03-08T12:00") (time-unit day))))
+    (text (zoned-date-time-round (in-new-york "2026-03-08T12:00") (rounding [smallest day]))))
   (check-equal? "2026-03-09T00:00:00-04:00[America/New_York]"
-    (text (zoned-date-time-round (in-new-york "2026-03-08T12:31") (time-unit day))))
+    (text (zoned-date-time-round (in-new-york "2026-03-08T12:31") (rounding [smallest day]))))
   (check-equal? "2026-11-01T02:00:00-05:00[America/New_York]"
-    (text (zoned-date-time-round (resolve "2026-11-01T01:40" (disambiguation earlier)) (time-unit hour))))
+    (text (zoned-date-time-round (resolve "2026-11-01T01:40" (disambiguation earlier)) (rounding [smallest hour]))))
   (check-equal? "2026-11-01T02:00:00-05:00[America/New_York]"
-    (text (zoned-date-time-round (resolve "2026-11-01T01:40" (disambiguation later)) (time-unit hour)))))
+    (text (zoned-date-time-round (resolve "2026-11-01T01:40" (disambiguation later)) (rounding [smallest hour])))))
 
 (test "spans relative to a zoned date-time count its days"
   (let ([noon (in-new-york "2026-03-07T12:00")])
-    (check-equal? "P2D" (span->iso8601 (span-round (span [hours 47]) (time-unit day) #f (rounding-mode half-expand) 1 noon))))
+    (check-equal? "P2D" (span->iso8601 (span-round (span [hours 47]) (rounding [smallest day]) noon))))
   (check-equal? 25/24 (span-total (span [hours 24]) (time-unit day) (in-new-york "2026-03-08T00:00"))))
 
 (test "a midnight in a gap starts the day at the transition"

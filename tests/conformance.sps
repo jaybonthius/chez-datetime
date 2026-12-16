@@ -423,10 +423,11 @@
       (only-options options '("largestUnit" "smallestUnit" "roundingMode" "roundingIncrement"))
       (lambda (convert default-smallest)
         (until receiver (convert (arg args 0))
-          (unit-option (option options "largestUnit") #f)
-          (unit-option (option options "smallestUnit") default-smallest)
-          (mode-option (option options "roundingMode") 'trunc)
-          (increment-option (option options "roundingIncrement")))))))
+          (make-rounding
+            (unit-option (option options "largestUnit") #f)
+            (unit-option (option options "smallestUnit") default-smallest)
+            (mode-option (option options "roundingMode") 'trunc)
+            (increment-option (option options "roundingIncrement"))))))))
 
 (define (differences until convert default-smallest)
   (lambda (receiver args) (((difference until) receiver args) convert default-smallest)))
@@ -442,11 +443,11 @@
                (increment-option (option x "roundingIncrement")))]
       [else (raise 'no-options)])))
 
-(define (rounding round)
+(define (rounding-call round)
   (lambda (receiver args)
     (let-values ([(smallest mode increment) (round-options args)])
       (when (eq? smallest 'missing) (raise 'missing-unit))
-      (round receiver smallest mode increment))))
+      (round receiver (make-rounding #f smallest mode increment)))))
 
 (define (adding add)
   (lambda (receiver args)
@@ -514,16 +515,16 @@
       (lambda (receiver args)
         (let ([x (arg args 0)])
           (cond
-            [(string? x) (span-round receiver (unit-option x 'not-a-unit))]
+            [(string? x) (span-round receiver (make-rounding #f (unit-option x 'not-a-unit) #f #f))]
             [(js-bag? x)
              (only-options x '("smallestUnit" "largestUnit" "roundingMode" "roundingIncrement" "relativeTo"))
              (let ([smallest (unit-option (option x "smallestUnit") 'missing)]
                    [largest (unit-option (option x "largestUnit") 'missing)])
                (when (and (eq? smallest 'missing) (eq? largest 'missing)) (raise 'missing-units))
-               (span-round receiver (if (eq? smallest 'missing) 'nanosecond smallest)
-                 (if (eq? largest 'missing) #f largest)
-                 (mode-option (option x "roundingMode") 'half-expand)
-                 (increment-option (option x "roundingIncrement"))
+               (span-round receiver
+                 (make-rounding (if (eq? largest 'missing) #f largest) (if (eq? smallest 'missing) #f smallest)
+                   (mode-option (option x "roundingMode") 'half-expand)
+                   (increment-option (option x "roundingIncrement")))
                  (relative-to (option x "relativeTo"))))]
             [else (raise 'no-options)]))))
     (cons "Duration.prototype.total"
@@ -565,7 +566,7 @@
     (cons "Instant.prototype.subtract" (lambda (receiver args) (instant-subtract receiver (to-span (arg args 0)))))
     (cons "Instant.prototype.until" (differences instant-until to-instant 'nanosecond))
     (cons "Instant.prototype.since" (differences instant-since to-instant 'nanosecond))
-    (cons "Instant.prototype.round" (rounding instant-round))
+    (cons "Instant.prototype.round" (rounding-call instant-round))
     (cons "Instant.prototype.toZonedDateTimeISO"
       (lambda (receiver args) (instant->zoned-date-time receiver (zone-argument (arg args 0)))))
     (cons "Instant.prototype.toString"
@@ -635,7 +636,7 @@
     (cons "PlainTime.prototype.subtract" (lambda (receiver args) (plain-time-subtract receiver (to-span (arg args 0)))))
     (cons "PlainTime.prototype.until" (differences plain-time-until to-plain-time 'nanosecond))
     (cons "PlainTime.prototype.since" (differences plain-time-since to-plain-time 'nanosecond))
-    (cons "PlainTime.prototype.round" (rounding plain-time-round))
+    (cons "PlainTime.prototype.round" (rounding-call plain-time-round))
     (cons "PlainTime.prototype.toString"
       (lambda (receiver args) (plain-time->iso8601 receiver (to-string-options args '("fractionalSecondDigits")))))
     (cons "PlainTime.prototype.toJSON" (lambda (receiver args) (plain-time->iso8601 receiver)))
@@ -664,7 +665,7 @@
     (cons "PlainDateTime.prototype.subtract" (adding plain-date-time-subtract))
     (cons "PlainDateTime.prototype.until" (differences plain-date-time-until to-plain-date-time 'nanosecond))
     (cons "PlainDateTime.prototype.since" (differences plain-date-time-since to-plain-date-time 'nanosecond))
-    (cons "PlainDateTime.prototype.round" (rounding plain-date-time-round))
+    (cons "PlainDateTime.prototype.round" (rounding-call plain-date-time-round))
     (cons "PlainDateTime.prototype.toPlainDate" (lambda (receiver args) (plain-date-time-date receiver)))
     (cons "PlainDateTime.prototype.toPlainTime" (lambda (receiver args) (plain-date-time-time receiver)))
     (cons "PlainDateTime.prototype.withPlainTime"
@@ -745,7 +746,7 @@
     (cons "ZonedDateTime.prototype.subtract" (adding zoned-date-time-subtract))
     (cons "ZonedDateTime.prototype.until" (differences (same-zone zoned-date-time-until) to-zoned 'nanosecond))
     (cons "ZonedDateTime.prototype.since" (differences (same-zone zoned-date-time-since) to-zoned 'nanosecond))
-    (cons "ZonedDateTime.prototype.round" (rounding zoned-date-time-round))
+    (cons "ZonedDateTime.prototype.round" (rounding-call zoned-date-time-round))
     (cons "ZonedDateTime.prototype.startOfDay" (lambda (receiver args) (zoned-date-time-start-of-day receiver)))
     (cons "ZonedDateTime.prototype.withTimeZone"
       (lambda (receiver args) (zoned-date-time-with-time-zone receiver (zone-argument (arg args 0)))))
