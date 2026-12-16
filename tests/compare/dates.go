@@ -1,5 +1,3 @@
-// Reads lines of a format name, a tab and a date, and writes for each the
-// instant and offset Go reads, or "error".
 package main
 
 import (

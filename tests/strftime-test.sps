@@ -58,8 +58,8 @@
         (cons seconds (map (lambda (p) (format-date-time p (offset-zoned seconds))) '("%z" "%:z" "%::z" "%:::z")))))
     '(0 -14400 19800 19815 18015)
     '(("+0000" "+00:00" "+00:00:00" "+00") ("-0400" "-04:00" "-04:00:00" "-04")
-      ("+0530" "+05:30" "+05:30:00" "+05:30") ("+053015" "+05:30:15" "+05:30:15" "+05:30:15")
-      ("+050015" "+05:00:15" "+05:00:15" "+05:00:15")))
+      ("+0530" "+05:30" "+05:30:00" "+05:30") ("+0530" "+05:30" "+05:30:15" "+05:30:15")
+      ("+0500" "+05:00" "+05:00:15" "+05:00:15")))
   (formats new-york-july ("%z" "-0400") ("%:z" "-04:00") ("%Q" "America/New_York") ("%:Q" "America/New_York"))
   (formats (zoned-date-time-add new-york-july (span [months 5])) ("%z" "-0500") ("%Z" "EST"))
   (formats (offset-zoned -14400) ("%Q" "-04:00"))
@@ -106,7 +106,7 @@
     (cond
       [(zoned-date-time? v)
        (string-append (zoned-date-time->rfc3339 v) "[" (time-zone-name (zoned-date-time-time-zone v)) "]")]
-      [(instant? v) (instant->rfc3339 v)]
+      [(instant? v) (instant->iso8601 v)]
       [(plain-date-time? v) (plain-date-time->iso8601 v)]
       [(plain-date? v) (plain-date->iso8601 v)]
       [(plain-time? v) (plain-time->iso8601 v)]
@@ -207,3 +207,15 @@
         (check-equal? (list p z) (list p (parse-date-time p (format-date-time p z))))))
     '("%Y-%m-%dT%H:%M:%S%.f%:z[%Q]" "%A, %d %B %Y %I:%M:%S%.f %p %Q" "%G-W%V-%u %T%.f %Q" "%Y-%j %T%.f %z [%Q]"
       "%Y-%U-%u %T%.f %Q" "%C%y-%m-%d %H:%M:%S.%N %Q")))
+
+(define kolkata-1900 (instant->zoned-date-time (make-instant -2208988800 0) (time-zone "Asia/Kolkata")))
+
+(test "widths and flags as GNU date writes them"
+  (formats (instant->zoned-date-time (make-instant 0 0) (time-zone "UTC"))
+    ("%6b" "   Jan") ("%010a" "0000000Thu") ("%-10a" "Thu") ("%10A" "  Thursday") ("%3p" " AM") ("%^10P" "        am")
+    ("%#10Z" "       utc") ("%3n" "  \n") ("%10D" "  01/01/70") ("%010T" "0000:00:00") ("%#c" "Thu Jan  1 00:00:00 1970")
+    ("%#10r" "12:00:00 AM") ("%10z" "+000000000") ("%_10z" "        +0") ("%-z" "+0") ("%3z" "+00")
+    ("%10:z" "+000000:00") ("%_N" "0        ") ("%-3N" "0") ("%_3N" "0  "))
+  (formats kolkata-1900 ("%z" "+0521") ("%:z" "+05:21") ("%::z" "+05:21:10") ("%:::z" "+05:21:10") ("%_z" " +521"))
+  (formats (instant->zoned-date-time (make-instant 253402300799 0) (time-zone "Asia/Kolkata"))
+    ("%F" "+10000-01-01") ("%^F" "+10000-01-01") ("%10F" "10000-01-01")))

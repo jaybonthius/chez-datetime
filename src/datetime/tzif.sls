@@ -42,8 +42,14 @@
           (let ([mid (fxsrl (fx+ lo hi) 1)])
             (if (fx<= (fxvector-ref v mid) t) (loop mid hi) (loop lo mid))))))
 
+  ;; Transitions in a file reach -2^59, below the years civil-from-days
+  ;; handles; no year outside the instants' range matters to a lookup.
+  (define earliest-day -100000002)
+  (define latest-day 100000001)
+
   (define (year-of-seconds t)
-    (let-values ([(year month day) (civil-from-days (fxdiv t 86400))]) year))
+    (let-values ([(year month day) (civil-from-days (fxmax earliest-day (fxmin latest-day (fxdiv t 86400))))])
+      year))
 
   (define (zone-rules-type-at z t)
     (if (zone-rules-rule-only? z)
@@ -238,19 +244,26 @@
                          (let ([after (zone-rules-type-offset z (cdar ts))])
                            (loop (cdr ts) after (if (fx= before after) found (caar ts))))]))))))))
 
+  (define-record-type local-type
+    (sealed #t)
+    (fields offset dst? abbreviation))
+
+  (define-record-type posix-zone
+    (sealed #t)
+    (fields types rule))
+
   (define (posix-string->zone-rules s)
     (let ([parsed (parse-posix s 0)])
       (and parsed
-           (let ([types (vector-ref parsed 0)])
+           (let ([types (posix-zone-types parsed)])
              (make-zone-rules (fxvector (least-fixnum)) (fxvector (least-fixnum)) (fxvector 0)
-               (apply fxvector (map car types))
-               (list->vector (map cadr types))
-               (list->vector (map cddr types))
-               (or (vector-ref parsed 1) (posix-only-rule 0)) #t s #f)))))
+               (apply fxvector (map local-type-offset types))
+               (list->vector (map local-type-dst? types))
+               (list->vector (map local-type-abbreviation types))
+               (or (posix-zone-rule parsed) (posix-only-rule 0)) #t s #f)))))
 
   ;; POSIX TZ strings with RFC 9636's extensions: rule times from -167 to 167
-  ;; hours. Types are numbered from first-type; the result is a vector of the
-  ;; types, each (offset dst? . abbreviation), and the rule, or #f.
+  ;; hours.
   (define (parse-posix s first-type)
     (define n (string-length s))
     (define (char-at i) (and (fx< i n) (string-ref s i)))
@@ -261,7 +274,7 @@
               (cond
                 [(not c) #f]
                 [(char=? c #\>)
-                 (and (fx>= (fx- j i) 4) (k (substring s (fx+ i 1) j) (fx+ j 1)))]
+                 (and (fx>= (fx- j i) 4) (k (string->immutable-string (substring s (fx+ i 1) j)) (fx+ j 1)))]
                 [(or (char-alphabetic? c) (char-numeric? c) (char=? c #\+) (char=? c #\-))
                  (and (char<? c #\x80) (loop (fx+ j 1)))]
                 [else #f])))
@@ -269,7 +282,7 @@
             (let ([c (char-at j)])
               (if (and c (char<? c #\x80) (char-alphabetic? c))
                   (loop (fx+ j 1))
-                  (and (fx>= (fx- j i) 3) (k (substring s i j) j)))))))
+                  (and (fx>= (fx- j i) 3) (k (string->immutable-string (substring s i j)) j)))))))
     (define (digits i most k)
       (let loop ([j i] [v 0])
         (let ([c (char-at j)])
@@ -352,7 +365,7 @@
           (lambda (std-west i)
             (let ([std-offset (fx- 0 std-west)])
               (if (fx= i n)
-                  (vector (list (cons* std-offset #f std)) #f)
+                  (make-posix-zone (list (make-local-type std-offset #f std)) #f)
                   (abbreviation i
                     (lambda (dst i)
                       (let ([rules
@@ -364,9 +377,9 @@
                                              (day-time (fx+ i 1)
                                                (lambda (end end-time i)
                                                  (and (fx= i n)
-                                                      (vector
-                                                        (list (cons* std-offset #f std)
-                                                              (cons* dst-offset #t dst))
+                                                      (make-posix-zone
+                                                        (list (make-local-type std-offset #f std)
+                                                              (make-local-type dst-offset #t dst))
                                                         (make-posix-rule first-type std-offset
                                                           (fx+ first-type 1) dst-offset
                                                           start start-time end end-time
@@ -424,7 +437,7 @@
         [else (loop (fx+ j 1))])))
 
   ;; Far outside every instant this library represents, and a fixnum on
-  ;; every platform Chez supports.
+  ;; 64-bit Chez.
   (define earliest-time (- (expt 2 59)))
   (define latest-time (expt 2 59))
 
@@ -459,7 +472,7 @@
                 [(fx= j char) (bad "TZif abbreviation unterminated")]
                 [(fx= (bytevector-u8-ref bv (fx+ chars-at j)) 0)
                  (let ([s (make-string (fx- j index))])
-                   (do ([k index (fx+ k 1)]) ((fx= k j) s)
+                   (do ([k index (fx+ k 1)]) ((fx= k j) (string->immutable-string s))
                      (let ([b (bytevector-u8-ref bv (fx+ chars-at k))])
                        (unless (fx< 31 b 127) (bad "TZif abbreviation is not printable ASCII"))
                        (string-set! s (fx- k index) (integer->char b)))))]
@@ -482,26 +495,30 @@
         (if (and footer (not (string=? footer "")))
             (let ([parsed (parse-posix footer type)])
               (unless parsed (bad "invalid TZ string in TZif footer" footer))
-              (let ([offsets (fxvector-append type-offsets (apply fxvector (map car (vector-ref parsed 0))))]
-                    [dst (vector-append type-dst (list->vector (map cadr (vector-ref parsed 0))))]
-                    [abbreviations (vector-append type-abbreviations
-                                     (list->vector (map cddr (vector-ref parsed 0))))]
-                    [rule (vector-ref parsed 1)])
-                (if (fx= time 0)
-                    (make-zone-rules times times types offsets dst abbreviations
-                      (or rule (posix-only-rule type)) #t footer #f)
-                    (fatten times types offsets dst abbreviations rule footer))))
+              (let* ([footer-types (posix-zone-types parsed)]
+                     [offsets (fxvector-append type-offsets (apply fxvector (map local-type-offset footer-types)))]
+                     [dst (vector-append type-dst (list->vector (map local-type-dst? footer-types)))]
+                     [abbreviations (vector-append type-abbreviations
+                                      (list->vector (map local-type-abbreviation footer-types)))]
+                     [rule (or (posix-zone-rule parsed) (posix-only-rule (fx- (fxvector-length offsets) 1)))])
+                (cond
+                  [(fx= time 0) (make-zone-rules times times types offsets dst abbreviations rule #t footer #f)]
+                  [(fx< (fxvector-ref times time) earliest-fattened)
+                   (finish times types offsets dst abbreviations rule #f footer)]
+                  [else (fatten times types offsets dst abbreviations rule footer)])))
             (finish times types type-offsets type-dst type-abbreviations #f #f #f)))))
 
-  ;; A footer without DST rules is one type in force after the last
-  ;; transition.
   (define (posix-only-rule type)
     (make-posix-rule type 0 #f 0 #f 0 #f 0 #f #f))
+
+  ;; A file whose transitions end before 1800 would add one or two for
+  ;; every year since, as many as 547,000; its footer answers those
+  ;; instants by its rule instead.
+  (define earliest-fattened -5364662400)
 
   (define (fatten times types offsets dst abbreviations rule footer)
     (let* ([n (fxvector-length times)]
            [last (fxvector-ref times (fx- n 1))]
-           [rule (or rule (posix-only-rule (fx- (fxvector-length offsets) 1)))]
            [added (filter (lambda (t) (fx> (car t) last))
                     (rule-window rule (year-of-seconds last)
                       (fxmax fatten-through-year (fx+ (year-of-seconds last) 1))))]

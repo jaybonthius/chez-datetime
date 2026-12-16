@@ -5,6 +5,17 @@
 
 (import (chezscheme) (test) (datetime))
 
+
+;; random's seed is the same in every process, so a name from it collides
+;; with a folder a killed or concurrent run left; the clock and a retry do
+;; not.
+(define (fresh-directory prefix)
+  (let try ([k 0])
+    (let ([dir (format "/tmp/~a-~a-~a" prefix (time-nanosecond (current-time)) k)])
+      (if (or (= k 100) (guard (c [(i/o-error? c) #f]) (mkdir dir) #t))
+          dir
+          (try (+ k 1))))))
+
 (define zone-data
   (let ([bv (call-with-port (open-file-input-port "tests/tz/fat.zones") get-bytevector-all)]
         [zones (make-hashtable string-hash string=?)])
@@ -56,8 +67,7 @@
     (and z (text z))))
 
 (define zone-directory
-  (let ([dir (format "/tmp/chez-datetime-zoned-test-~a" (random 1000000000))])
-    (mkdir dir)
+  (let ([dir (fresh-directory "chez-datetime-zoned-test")])
     (mkdir (string-append dir "/America"))
     (mkdir (string-append dir "/Africa"))
     (for-each

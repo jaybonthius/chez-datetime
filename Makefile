@@ -61,7 +61,8 @@ tz-data:
 	$(MAKE) -C $(TZ_SRC) zic zdump
 	rm -rf build/tz && mkdir -p build/tz
 	cd $(TZ_SRC) && ./zic -b fat -d $(abspath build/tz/fat) $(TZ_FILES) && ./zic -b slim -d $(abspath build/tz/slim) $(TZ_FILES)
-	$(SCHEME) -q --script gen-zones.ss build/tz $(abspath $(TZ_SRC))/zdump tests/tz
+	rm -f tests/tz/*.partial
+	$(SCHEME) -q --script gen-zones.ss $(abspath build/tz) $(abspath $(TZ_SRC))/zdump tests/tz
 
 # POLYFILL is polyfill/lib of https://github.com/tc39/proposal-temporal,
 # TEST262 a checkout of https://github.com/tc39/test262, and ICU_TZ the

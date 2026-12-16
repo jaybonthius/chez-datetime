@@ -100,7 +100,22 @@
   (check-equal? (span [seconds 90] [milliseconds 500]) (duration->span (make-duration 90 500000000)))
   (check-equal? (span [minutes 1] [seconds 30] [milliseconds 500]) (duration->span (make-duration 90 500000000) (time-unit minute)))
   (check-equal? (make-duration 93600 0) (span->duration (span [days 1] [hours 2])))
-  (check-raises assertion-violation? (span->duration (span [months 1]))))
+  (check-raises assertion-violation? (span->duration (span [months 1])))
+  (let ([most (- (expt 2 53) 1)])
+    (check-equal? (make-duration (- (expt 2 53)) 1) (duration-negate (make-duration most 999999999)))
+    (check-equal? (make-duration (- (expt 2 53)) 1)
+      (span->duration (span [seconds (- 1 (expt 2 53))] [nanoseconds -999999999])))
+    (check-raises assertion-violation? (make-duration (- (expt 2 53)) 0))
+    (check-raises datetime-error? (duration- (make-duration (- (expt 2 53)) 1) (make-duration 0 1)))))
+
+(test "durations convert to and from Chez's time-duration"
+  (let ([t (make-time 'time-duration 500000000 -2)])
+    (check-equal? (make-duration -2 500000000) (time-duration->duration t))
+    (check (time=? t (duration->time-duration (make-duration -2 500000000)))))
+  (check-equal? 'time-duration (time-type (duration->time-duration (make-duration 5 0))))
+  (check-raises assertion-violation? (time-duration->duration (make-time 'time-utc 0 0)))
+  (check-raises assertion-violation? (time-duration->duration (make-time 'time-duration 0 (expt 2 53))))
+  (check-raises assertion-violation? (duration->time-duration (make-instant 0 0))))
 
 (test "equal values are equal? and hash alike"
   (for-each
@@ -156,9 +171,12 @@
   (check-equal? "#<instant 2026-12-12T17:54:07.123Z>" (written (make-instant 1797098047 123000000)))
   (check-equal? "#<plain-date +275760-09-13>" (written (make-plain-date 275760 9 13)))
   (check-equal? "#<plain-time 09:05:00>" (written (make-plain-time 9 5)))
+  (check-equal? "#<plain-time 09:05:00.5>" (written (make-plain-time 9 5 0 500000000)))
+  (check-equal? "#<duration 2s>" (written (make-duration 2 0)))
+  (check-equal? "#<duration -0.000000001s>" (written (make-duration -1 999999999)))
   (check-equal? "#<plain-date-time 2026-12-12T09:05:00.5>" (written (make-plain-date-time 2026 12 12 9 5 0 500000000)))
   (check-equal? "#<span [days 1]>" (written (span [days 1])))
-  (check-equal? "#<duration -3/2s>" (written (make-duration -2 500000000)))
+  (check-equal? "#<duration -1.5s>" (written (make-duration -2 500000000)))
   (check-equal? "#<time-zone +01:00>" (written (time-zone "+01:00")))
   (check-equal? "#<zoned-date-time 1970-01-01T01:00:00+01:00[+01:00]>"
     (written (instant->zoned-date-time (make-instant 0 0) (time-zone "+01:00")))))

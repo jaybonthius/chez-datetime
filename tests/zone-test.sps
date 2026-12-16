@@ -7,6 +7,17 @@
 
 (import (chezscheme) (test) (datetime) (only (datetime values) zone-possible-offsets))
 
+
+;; random's seed is the same in every process, so a name from it collides
+;; with a folder a killed or concurrent run left; the clock and a retry do
+;; not.
+(define (fresh-directory prefix)
+  (let try ([k 0])
+    (let ([dir (format "/tmp/~a-~a-~a" prefix (time-nanosecond (current-time)) k)])
+      (if (or (= k 100) (guard (c [(i/o-error? c) #f]) (mkdir dir) #t))
+          dir
+          (try (+ k 1))))))
+
 (define (read-file path) (call-with-port (open-file-input-port path) get-bytevector-all))
 
 (define jiff-files
@@ -364,8 +375,7 @@
     (lambda (port) (put-bytevector port (read-file from)))))
 
 (define scratch
-  (let ([dir (format "/tmp/chez-datetime-zone-test-~a" (random 1000000000))])
-    (mkdir dir)
+  (let ([dir (fresh-directory "chez-datetime-zone-test")])
     (mkdir (string-append dir "/America"))
     (copy-file "tests/tz/jiff/america-new-york.tzif" (string-append dir "/America/New_York"))
     (copy-file "tests/tz/jiff/asia-tokyo.tzif" (string-append dir "/Tokyo"))
@@ -442,6 +452,75 @@
     (check (equal? a b))
     (check-equal? (equal-hash a) (equal-hash b))
     (check (not (equal? a (jiff-zone "Asia/Tokyo"))))))
+
+(define (spellings name count)
+  (let loop ([k 0] [acc '()])
+    (if (= k count)
+        acc
+        (loop (+ k 1)
+          (cons (list->string
+                  (let bits ([chars (string->list name)] [b k])
+                    (if (null? chars)
+                        '()
+                        (cons (if (odd? b) (char-upcase (car chars)) (char-downcase (car chars)))
+                              (bits (cdr chars) (quotient b 2))))))
+                acc)))))
+
+(test "every spelling of a name gives the one cached zone, named as the directory spells it"
+  (with-environment "TZDIR" scratch
+    (lambda ()
+      (let ([zone (time-zone "America/New_York")])
+        (for-each
+          (lambda (name)
+            (let ([other (time-zone name)])
+              (check-equal? (list name #t) (list name (eq? zone other)))))
+          (spellings "America/New_York" 2000))))))
+
+(test "zone names and abbreviations are immutable and not the strings callers gave"
+  (with-environment "TZDIR" scratch
+    (lambda ()
+      (let ([given (string-copy "America/New_York")])
+        (let ([zone (time-zone given)])
+          (string-set! given 0 #\X)
+          (check-equal? "America/New_York" (time-zone-name zone))
+          (check-equal? "America/New_York" (time-zone-name (time-zone "America/New_York"))))
+        (check (immutable-string? (time-zone-name (time-zone "America/New_York"))))
+        (check (immutable-string? (time-zone-abbreviation (time-zone "America/New_York") (make-instant 0 0))))
+        (check-equal? "EST" (time-zone-abbreviation (time-zone "America/New_York") (make-instant 0 0))))))
+  (check (immutable-string? (time-zone-name (time-zone "UTC"))))
+  (check (immutable-string? (time-zone-name (fixed-time-zone 3600))))
+  (let* ([given (string-copy "EST5EDT,M3.2.0,M11.1.0")] [zone (posix-time-zone given)])
+    (string-set! given 0 #\X)
+    (check-equal? "EST5EDT,M3.2.0,M11.1.0" (time-zone-name zone))
+    (check (immutable-string? (time-zone-abbreviation zone (make-instant 0 0)))))
+  (let* ([given (string-copy "Asia/Tokyo")] [zone (tzif->time-zone (read-file "tests/tz/jiff/asia-tokyo.tzif") given)])
+    (string-set! given 0 #\X)
+    (check-equal? "Asia/Tokyo" (time-zone-name zone))))
+
+(test "a TZ path into a zoneinfo directory names the zone"
+  (let ([dir (string-append scratch "/zoneinfo")])
+    (mkdir dir)
+    (mkdir (string-append dir "/Asia"))
+    (copy-file "tests/tz/jiff/asia-tokyo.tzif" (string-append dir "/Asia/Tokyo"))
+    (with-environment "TZ" (string-append dir "/Asia/Tokyo")
+      (lambda () (check-equal? "Asia/Tokyo" (time-zone-name (local-time-zone)))))
+    (with-environment "TZ" (string-append ":" dir "/Asia/Tokyo")
+      (lambda ()
+        (check-equal? "Asia/Tokyo" (time-zone-name (local-time-zone)))
+        (check-equal? 32400 (time-zone-offset (local-time-zone) (make-instant 0 0)))))
+    (with-environment "TZ" (string-append scratch "/Tokyo")
+      (lambda () (check-equal? #f (time-zone-name (local-time-zone)))))
+    (delete-file (string-append dir "/Asia/Tokyo"))
+    (delete-directory (string-append dir "/Asia"))
+    (delete-directory dir)))
+
+(test "test scratch folders are fresh even when one of the same prefix exists"
+  (let ([a (fresh-directory "chez-datetime-zone-test")] [b (fresh-directory "chez-datetime-zone-test")])
+    (check (not (string=? a b)))
+    (check (file-directory? a))
+    (check (file-directory? b))
+    (delete-directory a)
+    (delete-directory b)))
 
 (for-each delete-file (list (string-append scratch "/America/New_York") (string-append scratch "/Tokyo")))
 (delete-directory (string-append scratch "/America"))

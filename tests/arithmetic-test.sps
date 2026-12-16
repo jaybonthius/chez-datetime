@@ -58,8 +58,6 @@
     (plain-time-until (make-plain-time 0 0) (make-plain-time 1 0) #f (time-unit minute) 'nearest 1))
   (check-raises assertion-violation? (instant-until (make-instant 0 0) (make-instant 1 0) (time-unit day))))
 
-;; Each mode at a half and away from it, either side of zero: 90, 150, 72
-;; and 108 minutes and their negations, rounded to the hour.
 (test "rounding modes against units"
   (for-each
     (lambda (mode expected)
@@ -132,3 +130,26 @@
   (check-equal? (make-instant 0 999999999) (instant-subtract (make-instant 1 0) (make-duration 0 1)))
   (check-equal? (make-duration -1 999999999) (instant-difference (make-instant 0 0) (make-instant 0 1)))
   (check-raises assertion-violation? (instant-add (make-instant 0 0) (span [days 1]))))
+
+(test "rounding a time counts half-even's increments from the next larger unit"
+  (check-equal? (make-plain-time 0 1 40) (plain-time-round (make-plain-time 0 1 50) (time-unit second) (rounding-mode half-even) 20))
+  (check-equal? (make-plain-time 1 40) (plain-time-round (make-plain-time 1 30) (time-unit minute) (rounding-mode half-even) 20))
+  (check-equal? (make-plain-time 17 13 17 639873048)
+    (plain-time-round (make-plain-time 17 13 17 639873052) (time-unit nanosecond) (rounding-mode half-even) 8))
+  (check-equal? (date-time "2026-01-01T01:40")
+    (plain-date-time-round (date-time "2026-01-01T01:30") (time-unit minute) (rounding-mode half-even) 20))
+  (check-equal? (date-time "2026-01-02T00:00")
+    (plain-date-time-round (date-time "2026-01-01T23:59:50") (time-unit minute) (rounding-mode half-even) 20))
+  (check-equal? (make-instant 100 0)
+    (zoned-date-time-instant
+      (zoned-date-time-round (instant->zoned-date-time (make-instant 110 0) (time-zone "UTC"))
+        (time-unit second) (rounding-mode half-even) 20))))
+
+(test "errors from inside a difference name the procedure called"
+  (let ([max-dt (date-time "+275760-09-13T00:00")] [min-dt (date-time "-271821-04-19T00:00:00.000000001")])
+    (check-equal? 'plain-date-time-until
+      (guard (c [(datetime-error? c) (condition-who c)])
+        (plain-date-time-until max-dt min-dt (time-unit year) (time-unit month) (rounding-mode ceil) 1)))
+    (check-equal? 'span-round
+      (guard (c [(datetime-error? c) (condition-who c)])
+        (span-round (span [years 1]) (time-unit month) (time-unit year) (rounding-mode ceil) 1 (date "+275760-09-13"))))))

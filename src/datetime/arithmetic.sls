@@ -52,7 +52,6 @@
     (case mode
       [(ceil) 'floor] [(floor) 'ceil] [(half-ceil) 'half-floor] [(half-floor) 'half-ceil] [else mode]))
 
-  ;; Temporal's RoundNumberToIncrement, on exact integers.
   (define (round-to-increment quantity increment mode)
     (let*-values ([(q r) (let ([q (quotient quantity increment)]) (values q (- quantity (* q increment))))])
       (if (zero? r)
@@ -108,8 +107,6 @@
       (raise-datetime-error who "span out of range"))
     (%make-span years months weeks days hours minutes seconds milliseconds microseconds nanoseconds))
 
-  ;; Temporal's TemporalDurationFromInternal: the time balanced up to the
-  ;; largest unit, or to days when the largest unit is a date unit.
   (define (internal->span who d largest)
     (let* ([time (internal-time d)]
            [s (sign time)]
@@ -159,8 +156,6 @@
       (unless (days-in-range? n) (raise-datetime-error who "date out of range"))
       (days->plain-date n)))
 
-  ;; Temporal's ISO CalendarDateAdd with overflow constrained: years and
-  ;; months move the date, clamped to the month's end, then weeks and days.
   (define (add-date who d years months weeks days)
     (let* ([month0 (+ (%plain-date-month d) months -1)]
            [year (+ (%plain-date-year d) years (div month0 12))]
@@ -187,7 +182,6 @@
                (let ([m0 (+ (%plain-date-month base) months -1)])
                  (surpasses? s (+ y0 (div m0 12)) (+ (mod m0 12) 1) (%plain-date-day base) target))))))
 
-  ;; Temporal's ISO CalendarDateUntil.
   (define (date-until one two largest)
     (let ([s (- (compare-date one two))])
       (if (fx= s 0)
@@ -238,12 +232,11 @@
                   [(wall) (+ s (time-zone-offset-seconds zone s))])
       (values (days->plain-date (div wall 86400)) (+ (* (mod wall 86400) second-ns) n))))
 
-  ;; Temporal's DifferenceISODateTime.
-  (define (difference-date-time d1 t1 d2 t2 largest)
+  (define (difference-date-time who d1 t1 d2 t2 largest)
     (let* ([time (- t2 t1)]
            [time-sign (sign time)]
            [date-sign (compare-date d1 d2)]
-           [adjusted (if (= date-sign time-sign) (date-plus-days 'until d2 time-sign) d2)]
+           [adjusted (if (= date-sign time-sign) (date-plus-days who d2 time-sign) d2)]
            [time (if (= date-sign time-sign) (- time (* time-sign day-ns)) time)]
            [date-largest (larger-unit 'day largest)])
       (let-values ([(years months weeks days) (date-until d1 adjusted date-largest)])
@@ -251,8 +244,7 @@
             (make-internal years months weeks days time)
             (make-internal years months weeks 0 (+ time (* days day-ns)))))))
 
-  ;; Temporal's DifferenceZonedDateTime.
-  (define (difference-zoned ns1 ns2 zone largest)
+  (define (difference-zoned who ns1 ns2 zone largest)
     (let ([diff (- ns2 ns1)])
       (if (zero? diff)
           (make-internal 0 0 0 0 0)
@@ -261,8 +253,8 @@
               (if (plain-date=? d1 d2)
                   (make-internal 0 0 0 0 diff)
                   (let loop ([correction (if (= (sign (- t2 t1)) s) 1 0)])
-                    (let* ([intermediate (date-plus-days 'until d2 (* correction s))]
-                           [time (- ns2 (zone-epoch-nanoseconds 'until zone intermediate t1 'compatible))])
+                    (let* ([intermediate (date-plus-days who d2 (* correction s))]
+                           [time (- ns2 (zone-epoch-nanoseconds who zone intermediate t1 'compatible))])
                       (if (or (not (= (sign time) s)) (>= correction (if (= s -1) 2 1)))
                           (let-values ([(years months weeks days)
                                         (date-until d1 intermediate (larger-unit 'day largest))])
@@ -275,7 +267,7 @@
   (define (adjust-date d days weeks months)
     (make-internal (internal-years d) (or months (internal-months d)) (or weeks (internal-weeks d)) days 0))
 
-  (define (nudge-window s d origin-ns d0 t0 zone increment unit shift?)
+  (define (nudge-window who s d origin-ns d0 t0 zone increment unit shift?)
     (let-values ([(r1 start end)
                   (case unit
                     [(year)
@@ -287,8 +279,8 @@
                             [r1 (if shift? (+ months (* increment s)) months)])
                        (values r1 (adjust-date d 0 0 r1) (adjust-date d 0 0 (+ r1 (* increment s)))))]
                     [(week)
-                     (let* ([weeks-start (add-date 'round d0 (internal-years d) (internal-months d) 0 0)]
-                            [weeks-end (date-plus-days 'round weeks-start (internal-days d))])
+                     (let* ([weeks-start (add-date who d0 (internal-years d) (internal-months d) 0 0)]
+                            [weeks-end (date-plus-days who weeks-start (internal-days d))])
                        (let-values ([(y m w days) (date-until weeks-start weeks-end 'week)])
                          (let ([r1 (round-to-increment (+ (internal-weeks d) w) increment 'trunc)])
                            (values r1 (adjust-date d 0 r1 #f) (adjust-date d 0 (+ r1 (* increment s)) #f)))))]
@@ -298,23 +290,22 @@
       (values r1 (+ r1 (* increment s))
         (if (fx= (internal-date-sign start) 0)
             origin-ns
-            (date-time-ns 'round zone (add-date 'round d0 (internal-years start) (internal-months start)
+            (date-time-ns who zone (add-date who d0 (internal-years start) (internal-months start)
                                          (internal-weeks start) (internal-days start))
               t0))
-        (date-time-ns 'round zone (add-date 'round d0 (internal-years end) (internal-months end)
+        (date-time-ns who zone (add-date who d0 (internal-years end) (internal-months end)
                                     (internal-weeks end) (internal-days end))
           t0)
         start end)))
 
-  ;; Temporal's NudgeToCalendarUnit; also returns the total, for span-total.
-  (define (nudge-to-calendar-unit s d origin-ns dest-ns d0 t0 zone increment unit mode)
+  (define (nudge-to-calendar-unit who s d origin-ns dest-ns d0 t0 zone increment unit mode)
     (define (inside? start end) (if (= s 1) (<= start dest-ns end) (<= end dest-ns start)))
-    (let*-values ([(r1 r2 start-ns end-ns start end) (nudge-window s d origin-ns d0 t0 zone increment unit #f)]
+    (let*-values ([(r1 r2 start-ns end-ns start end) (nudge-window who s d origin-ns d0 t0 zone increment unit #f)]
                   [(expanded? r1 r2 start-ns end-ns start end)
                    (if (inside? start-ns end-ns)
                        (values #f r1 r2 start-ns end-ns start end)
                        (let-values ([(r1 r2 start-ns end-ns start end)
-                                     (nudge-window s d origin-ns d0 t0 zone increment unit #t)])
+                                     (nudge-window who s d origin-ns d0 t0 zone increment unit #t)])
                          (values #t r1 r2 start-ns end-ns start end)))])
       (let* ([numerator (- dest-ns start-ns)]
              [denominator (- end-ns start-ns)]
@@ -329,17 +320,15 @@
              [expanded? (or expanded? (= rounded (abs r2)))])
         (values (if (= rounded (abs r2)) end start) (if expanded? end-ns start-ns) expanded? total))))
 
-  ;; Temporal's NudgeToZonedTime: rounds the time within the last day of the
-  ;; difference, and into the next day when it rounds past that day's end.
-  (define (nudge-to-zoned-time s d d0 t0 zone increment unit mode)
-    (let* ([start (add-date 'round d0 (internal-years d) (internal-months d) (internal-weeks d) (internal-days d))]
-           [start-ns (zone-epoch-nanoseconds 'round zone start t0 'compatible)]
-           [end-ns (zone-epoch-nanoseconds 'round zone (date-plus-days 'round start s) t0 'compatible)]
+  (define (nudge-to-zoned-time who s d d0 t0 zone increment unit mode)
+    (let* ([start (add-date who d0 (internal-years d) (internal-months d) (internal-weeks d) (internal-days d))]
+           [start-ns (zone-epoch-nanoseconds who zone start t0 'compatible)]
+           [end-ns (zone-epoch-nanoseconds who zone (date-plus-days who start s) t0 'compatible)]
            [day-span (- end-ns start-ns)]
            [unit-increment (* (unit-nanoseconds unit) increment)]
            [rounded (round-to-increment (internal-time d) unit-increment mode)]
            [beyond (- rounded day-span)])
-      (unless (= (sign day-span) s) (raise-datetime-error 'round "time zone gave inconsistent instants"))
+      (unless (= (sign day-span) s) (raise-datetime-error who "time zone gave inconsistent instants"))
       (if (not (= (sign beyond) (- s)))
           (let ([rounded (round-to-increment beyond unit-increment mode)])
             (values (make-internal (internal-years d) (internal-months d) (internal-weeks d) (+ (internal-days d) s)
@@ -348,7 +337,6 @@
           (values (make-internal (internal-years d) (internal-months d) (internal-weeks d) (internal-days d) rounded)
                   (+ start-ns rounded) #f))))
 
-  ;; Temporal's NudgeToDayOrTime.
   (define (nudge-to-day-or-time d dest-ns largest increment smallest mode)
     (let* ([time (+ (internal-time d) (* (internal-days d) day-ns))]
            [rounded (round-to-increment time (* increment (unit-nanoseconds smallest)) mode)]
@@ -362,8 +350,7 @@
           (values (make-internal (internal-years d) (internal-months d) (internal-weeks d) 0 rounded)
                   (+ dest-ns (- rounded time)) expanded?))))
 
-  ;; Temporal's BubbleRelativeDuration.
-  (define (bubble s d nudged-ns d0 t0 zone largest smallest)
+  (define (bubble who s d nudged-ns d0 t0 zone largest smallest)
     (if (eq? smallest largest)
         d
         (let loop ([index (fx- (unit-index smallest) 1)] [d d])
@@ -376,34 +363,33 @@
                                   [(year) (make-internal (+ (internal-years d) s) 0 0 0 0)]
                                   [(month) (adjust-date d 0 0 (+ (internal-months d) s))]
                                   [else (adjust-date d 0 (+ (internal-weeks d) s) #f)])]
-                           [end-ns (date-time-ns 'round zone
-                                     (add-date 'round d0 (internal-years end) (internal-months end)
+                           [end-ns (date-time-ns who zone
+                                     (add-date who d0 (internal-years end) (internal-months end)
                                        (internal-weeks end) (internal-days end))
                                      t0)])
                       (if (not (= (sign (- nudged-ns end-ns)) (- s)))
                           (loop (fx- index 1) end)
                           d))))))))
 
-  ;; Temporal's RoundRelativeDuration; zone is #f for plain values.
-  (define (round-relative d origin-ns dest-ns d0 t0 zone largest increment smallest mode)
+  (define (round-relative who d origin-ns dest-ns d0 t0 zone largest increment smallest mode)
     (let ([s (if (negative? (internal-sign d)) -1 1)])
       (let-values ([(d nudged-ns expanded?)
                     (cond
                       [(or (calendar-unit? smallest) (and zone (eq? smallest 'day)))
                        (let-values ([(d nudged-ns expanded? total)
-                                     (nudge-to-calendar-unit s d origin-ns dest-ns d0 t0 zone increment smallest
+                                     (nudge-to-calendar-unit who s d origin-ns dest-ns d0 t0 zone increment smallest
                                        mode)])
                          (values d nudged-ns expanded?))]
-                      [zone (nudge-to-zoned-time s d d0 t0 zone increment smallest mode)]
+                      [zone (nudge-to-zoned-time who s d d0 t0 zone increment smallest mode)]
                       [else (nudge-to-day-or-time d dest-ns largest increment smallest mode)])])
         (if (and expanded? (not (eq? smallest 'week)))
-            (bubble s d nudged-ns d0 t0 zone largest (larger-unit smallest 'day))
+            (bubble who s d nudged-ns d0 t0 zone largest (larger-unit smallest 'day))
             d))))
 
-  (define (total-relative d origin-ns dest-ns d0 t0 zone unit)
+  (define (total-relative who d origin-ns dest-ns d0 t0 zone unit)
     (if (or (calendar-unit? unit) (and zone (eq? unit 'day)))
         (let-values ([(d nudged-ns expanded? total)
-                      (nudge-to-calendar-unit (if (negative? (internal-sign d)) -1 1) d origin-ns dest-ns d0 t0
+                      (nudge-to-calendar-unit who (if (negative? (internal-sign d)) -1 1) d origin-ns dest-ns d0 t0
                         zone 1 unit 'trunc)])
           total)
         (/ (+ (internal-time d) (* (internal-days d) day-ns)) (unit-nanoseconds unit))))
@@ -416,19 +402,19 @@
         (let ([d (begin
                    (make-date-time who d1 t1)
                    (make-date-time who d2 t2)
-                   (difference-date-time d1 t1 d2 t2 largest))])
+                   (difference-date-time who d1 t1 d2 t2 largest))])
           (if (and (eq? smallest 'nanosecond) (= increment 1))
               d
-              (round-relative d (utc-ns d1 t1) (utc-ns d2 t2) d1 t1 #f largest increment smallest mode)))))
+              (round-relative who d (utc-ns d1 t1) (utc-ns d2 t2) d1 t1 #f largest increment smallest mode)))))
 
-  (define (difference-zoned-rounded ns1 ns2 zone largest increment smallest mode)
+  (define (difference-zoned-rounded who ns1 ns2 zone largest increment smallest mode)
     (if (clock-unit? largest)
         (make-internal 0 0 0 0 (round-to-increment (- ns2 ns1) (* increment (unit-nanoseconds smallest)) mode))
-        (let ([d (difference-zoned ns1 ns2 zone largest)])
+        (let ([d (difference-zoned who ns1 ns2 zone largest)])
           (if (and (eq? smallest 'nanosecond) (= increment 1))
               d
               (let-values ([(d0 t0) (zone-date-time zone ns1)])
-                (round-relative d ns1 ns2 d0 t0 zone largest increment smallest mode))))))
+                (round-relative who d ns1 ns2 d0 t0 zone largest increment smallest mode))))))
 
   (define (check-increment who increment)
     (unless (and (fixnum? increment) (fx<= 1 increment 1000000000))
@@ -449,8 +435,7 @@
     (case unit
       [(hour) 24] [(minute second) 60] [(millisecond microsecond nanosecond) 1000] [else #f]))
 
-  ;; Temporal's GetDifferenceSettings. A largest unit of #f is Temporal's
-  ;; "auto".
+  ;; A largest unit of #f is Temporal's "auto".
   (define (difference-settings who group largest smallest mode increment default-largest since?)
     (unless (or (not largest) (and (time-unit? largest) (unit-in-group? largest group)))
       (assertion-violationf who "~s is not a largest unit here" largest))
@@ -565,7 +550,7 @@
                 (internal->span who
                   (if (and (eq? smallest 'day) (= increment 1))
                       d
-                      (round-relative d (utc-ns a 0) (utc-ns b 0) a 0 #f largest increment smallest mode))
+                      (round-relative who d (utc-ns a 0) (utc-ns b 0) a 0 #f largest increment smallest mode))
                   'day)))))))
 
   (define (plain-time-add t amount)
@@ -593,6 +578,20 @@
         (increment-dividing who increment 1 #t)
         (increment-dividing who increment (unit-maximum smallest) #f)))
 
+  ;; Temporal rounds only the unit's field and those below it, so that
+  ;; half-even counts increments from the start of the next larger unit, not
+  ;; from midnight.
+  (define (round-time ns-of-day unit increment mode)
+    (let* ([larger (case unit
+                     [(minute) (unit-nanoseconds 'hour)]
+                     [(second) (unit-nanoseconds 'minute)]
+                     [(millisecond) (unit-nanoseconds 'second)]
+                     [(microsecond) (unit-nanoseconds 'millisecond)]
+                     [(nanosecond) (unit-nanoseconds 'microsecond)]
+                     [else #f])]
+           [higher (if larger (* (quotient ns-of-day larger) larger) 0)])
+      (+ higher (round-to-increment (- ns-of-day higher) (* increment (unit-nanoseconds unit)) mode))))
+
   (define plain-time-round
     (case-lambda
       [(t smallest) (plain-time-round t smallest 'half-expand 1)]
@@ -600,8 +599,7 @@
        (define who 'plain-time-round)
        (check-plain-time who t)
        (round-settings who smallest mode increment #f)
-       (nanoseconds->plain-time
-         (mod (round-to-increment (time-of-day-ns t) (* increment (unit-nanoseconds smallest)) mode) day-ns))]))
+       (nanoseconds->plain-time (mod (round-time (time-of-day-ns t) smallest increment mode) day-ns))]))
 
   (define (date-time-date dt)
     (%make-plain-date (%plain-date-time-year dt) (%plain-date-time-month dt) (%plain-date-time-day dt)))
@@ -646,8 +644,7 @@
        (define who 'plain-date-time-round)
        (check-plain-date-time who dt)
        (round-settings who smallest mode increment #t)
-       (make-date-time who (date-time-date dt)
-         (round-to-increment (date-time-ns-of-day dt) (* increment (unit-nanoseconds smallest)) mode))]))
+       (make-date-time who (date-time-date dt) (round-time (date-time-ns-of-day dt) smallest increment mode))]))
 
   (define (zoned who ns zone) (make-zoned-from-seconds (ns->instant who ns) zone))
 
@@ -705,7 +702,7 @@
               (if (= (zoned-ns a) (zoned-ns b))
                   (%make-span 0 0 0 0 0 0 0 0 0 0)
                   (internal->span who
-                    (difference-zoned-rounded (zoned-ns a) (zoned-ns b) zone largest increment smallest mode)
+                    (difference-zoned-rounded who (zoned-ns a) (zoned-ns b) zone largest increment smallest mode)
                     'hour)))))))
 
   (define (zoned-date-time-start-of-day z)
@@ -745,8 +742,7 @@
                             [ns (if (>= ns end) (- end 1) ns)])
                        (+ start (round-to-increment (- ns start) (- end start) mode)))
                      (let ([rounded (make-date-time who (date-time-date dt)
-                                      (round-to-increment (date-time-ns-of-day dt)
-                                        (* increment (unit-nanoseconds smallest)) mode))])
+                                      (round-time (date-time-ns-of-day dt) smallest increment mode))])
                        (prefer-offset who zone rounded (%zoned-date-time-offset z))))
                  zone))))]))
 
@@ -817,7 +813,7 @@
             (let* ([zone (%zoned-date-time-time-zone relative)]
                    [origin (zoned-ns relative)]
                    [target (add-zoned who origin zone (span->internal s))])
-              (internal->span who (difference-zoned-rounded origin target zone largest increment smallest mode)
+              (internal->span who (difference-zoned-rounded who origin target zone largest increment smallest mode)
                 (if (date-unit? largest) 'hour largest)))]
            [relative
             (let-values ([(target-date target-time) (plain-target who s relative)])
@@ -853,7 +849,8 @@
             (if (clock-unit? unit)
                 (/ (- target origin) (unit-nanoseconds unit))
                 (let-values ([(d0 t0) (zone-date-time zone origin)])
-                  (total-relative (difference-zoned origin target zone unit) origin target d0 t0 zone unit))))]
+                  (total-relative who (difference-zoned who origin target zone unit) origin target d0 t0 zone
+                    unit))))]
          [relative
           (let-values ([(target-date target-time) (plain-target who s relative)])
             (if (and (plain-date=? relative target-date) (zero? target-time))
@@ -861,10 +858,11 @@
                 (let ([d (begin
                            (make-date-time who relative 0)
                            (make-date-time who target-date target-time)
-                           (difference-date-time relative 0 target-date target-time unit))])
+                           (difference-date-time who relative 0 target-date target-time unit))])
                   (if (eq? unit 'nanosecond)
                       (internal-time d)
-                      (total-relative d (utc-ns relative 0) (utc-ns target-date target-time) relative 0 #f unit)))))]
+                      (total-relative who d (utc-ns relative 0) (utc-ns target-date target-time) relative 0 #f
+                        unit)))))]
          [else
           (when (or (calendar-unit? (span-default-largest-unit s)) (calendar-unit? unit))
             (assertion-violationf who "~s needs a plain date or a zoned date-time to total in ~s" s unit))

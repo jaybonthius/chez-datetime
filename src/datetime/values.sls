@@ -38,6 +38,7 @@
           duration? make-duration %make-duration duration-seconds %duration-seconds
           duration-nanosecond %duration-nanosecond
           duration->nanoseconds nanoseconds->duration check-duration
+          duration->time-duration time-duration->duration
 
           span? make-span %make-span span-years %span-years span-months %span-months
           span-weeks %span-weeks span-days %span-days span-hours %span-hours
@@ -392,9 +393,9 @@
   (define-comparisons compare-date-times check-plain-date-time
     plain-date-time=? plain-date-time<? plain-date-time<=? plain-date-time>? plain-date-time>=?)
 
-  ;; Temporal bounds a duration's time to 2^53 seconds, which keeps the
-  ;; seconds a fixnum.
-  (define max-duration-seconds (- (expt 2 53) 1))
+  ;; Temporal bounds a duration's time to less than 2^53 seconds, which
+  ;; keeps the seconds a fixnum.
+  (define max-duration-nanoseconds (- (* (expt 2 53) 1000000000) 1))
 
   (define-record-type (duration %make-duration duration?)
     (sealed #t)
@@ -404,19 +405,32 @@
   (define (check-duration who x)
     (unless (duration? x) (assertion-violationf who "~s is not a duration" x)))
 
+  (define (duration-in-range? seconds nanosecond)
+    (and (fixnum? seconds) (<= (abs (+ (* seconds 1000000000) nanosecond)) max-duration-nanoseconds)))
+
   (define (make-duration seconds nanosecond)
-    (unless (and (fixnum? seconds) (<= (- max-duration-seconds) seconds max-duration-seconds))
-      (assertion-violationf 'make-duration "~s is not a number of seconds in range" seconds))
     (check-nanosecond 'make-duration nanosecond)
+    (unless (duration-in-range? seconds nanosecond)
+      (assertion-violationf 'make-duration "~s is not a number of seconds in range" seconds))
     (%make-duration seconds nanosecond))
+
+  (define (duration->time-duration d)
+    (check-duration 'duration->time-duration d)
+    (make-time 'time-duration (%duration-nanosecond d) (%duration-seconds d)))
+
+  (define (time-duration->duration t)
+    (unless (and (time? t) (eq? (time-type t) 'time-duration))
+      (assertion-violationf 'time-duration->duration "~s is not a time-duration" t))
+    (unless (duration-in-range? (time-second t) (time-nanosecond t))
+      (assertion-violationf 'time-duration->duration "~s is out of range" t))
+    (%make-duration (time-second t) (time-nanosecond t)))
 
   (define (duration->nanoseconds d)
     (+ (* (%duration-seconds d) 1000000000) (%duration-nanosecond d)))
 
   (define (nanoseconds->duration who ns)
+    (unless (<= (abs ns) max-duration-nanoseconds) (raise-datetime-error who "duration out of range"))
     (let-values ([(seconds nanosecond) (div-and-mod ns 1000000000)])
-      (unless (<= (- max-duration-seconds) seconds max-duration-seconds)
-        (raise-datetime-error who "duration out of range"))
       (%make-duration seconds nanosecond)))
 
   (define-record-type (span %make-span span?)
@@ -442,7 +456,6 @@
           1000000000)
        (* (%span-milliseconds s) 1000000) (* (%span-microseconds s) 1000) (%span-nanoseconds s)))
 
-  (define max-span-time-nanoseconds (- (* (expt 2 53) 1000000000) 1))
 
   ;; Temporal's limits: every field has one sign, the calendar fields are
   ;; below 2^32, and the days and time fields total less than 2^53 seconds.
@@ -453,7 +466,7 @@
            (< (abs years) (expt 2 32)) (< (abs months) (expt 2 32)) (< (abs weeks) (expt 2 32))
            (<= (abs (+ (* (+ (* (+ (* (+ (* days 24) hours) 60) minutes) 60) seconds) 1000000000)
                        (* milliseconds 1000000) (* microseconds 1000) nanoseconds))
-               max-span-time-nanoseconds))))
+               max-duration-nanoseconds))))
 
   (define (make-span years months weeks days hours minutes seconds milliseconds microseconds nanoseconds)
     (unless (span-valid? years months weeks days hours minutes seconds milliseconds microseconds nanoseconds)
@@ -476,7 +489,7 @@
   (define (span-calendar? s)
     (not (and (eqv? (%span-years s) 0) (eqv? (%span-months s) 0) (eqv? (%span-weeks s) 0))))
 
-  (define-record-type (zone %make-time-zone time-zone?)
+  (define-record-type (zone %make-zone time-zone?)
     (sealed #t)
     (fields (immutable name %time-zone-name) (immutable rules time-zone-rules)
             (immutable fixed-offset time-zone-fixed-offset)))
@@ -497,6 +510,11 @@
       (two! 4 (fxremainder (fxquotient a 60) 60))
       (unless (fx= seconds 0) (two! 7 seconds))
       s))
+
+  ;; The cache shares a zone between callers, so a caller's string, which it
+  ;; may change later, is never kept as a name.
+  (define (%make-time-zone name rules fixed-offset)
+    (%make-zone (and name (string->immutable-string name)) rules fixed-offset))
 
   (define utc (%make-time-zone "UTC" #f 0))
 
@@ -519,8 +537,6 @@
        (unless (or (not name) (string? name)) (assertion-violationf 'tzif->time-zone "~s is not a name" name))
        (%make-time-zone name (bytevector->zone-rules bv) #f)]))
 
-  ;; An offset identifier as Temporal reads one: a sign, two digits of hours
-  ;; and optionally two of minutes, with or without a colon.
   (define (parse-offset-identifier s)
     (let ([n (string-length s)])
       (define (digit i) (let ([c (string-ref s i)]) (and (char<=? #\0 c #\9) (fx- (char->integer c) 48))))
@@ -584,28 +600,32 @@
 
   ;; A cached zone is checked against its file at most once a second, so a
   ;; system's update of its zone files reaches running programs.
-  (define (cached-file-zone key load)
+  (define (fresh-cached-zone key)
     (let ([entry (with-mutex zone-cache-mutex (hashtable-ref zone-cache key #f))]
           [now (monotonic-seconds)])
-      (if (and entry
-               (or (fx= (cached-zone-checked entry) now)
-                   (and (file-exists? (cached-zone-path entry))
-                        (time=? (file-modification-time (cached-zone-path entry)) (cached-zone-modified entry))
-                        (begin (with-mutex zone-cache-mutex (cached-zone-checked-set! entry now)) #t))))
-          (cached-zone-zone entry)
-          (let-values ([(zone path) (load)])
-            (with-mutex zone-cache-mutex
-              (hashtable-set! zone-cache key
-                (make-cached-zone zone path (file-modification-time path) now)))
-            zone))))
+      (and entry
+           (or (fx= (cached-zone-checked entry) now)
+               (and (file-exists? (cached-zone-path entry))
+                    (time=? (file-modification-time (cached-zone-path entry)) (cached-zone-modified entry))
+                    (begin (with-mutex zone-cache-mutex (cached-zone-checked-set! entry now)) #t)))
+           (cached-zone-zone entry))))
 
+  (define (cached-file-zone key load)
+    (or (fresh-cached-zone key)
+        (let-values ([(zone path) (load)])
+          (with-mutex zone-cache-mutex
+            (hashtable-set! zone-cache key
+              (make-cached-zone zone path (file-modification-time path) (monotonic-seconds))))
+          zone)))
+
+  ;; The name as the directory spells it, so that the cache holds one entry
+  ;; per file however callers spell its name. The lookup lists directories
+  ;; even when the path exists, as a file system that ignores case finds
+  ;; every spelling.
   (define (find-zone-file name)
     (let try ([dirs (zone-directories)])
       (and (pair? dirs)
-           (let ([path (string-append (car dirs) "/" name)])
-             (if (file-regular? path)
-                 (cons path name)
-                 (or (find-zone-file-ignoring-case (car dirs) name) (try (cdr dirs))))))))
+           (or (find-zone-file-in (car dirs) name) (try (cdr dirs))))))
 
   (define (split-name name)
     (let loop ([i 0] [start 0] [parts '()])
@@ -614,10 +634,12 @@
         [(char=? (string-ref name i) #\/) (loop (fx+ i 1) (fx+ i 1) (cons (substring name start i) parts))]
         [else (loop (fx+ i 1) start parts)])))
 
-  (define (find-zone-file-ignoring-case dir name)
+  (define (find-zone-file-in dir name)
     (let loop ([dir dir] [parts (split-name name)] [found '()])
       (and (file-directory? dir)
-           (let ([match (find (lambda (entry) (string-ci=? entry (car parts))) (directory-list dir))])
+           (let* ([entries (directory-list dir)]
+                  [match (or (find (lambda (entry) (string=? entry (car parts))) entries)
+                             (find (lambda (entry) (string-ci=? entry (car parts))) entries))])
              (and match
                   (let ([path (string-append dir "/" match)])
                     (if (null? (cdr parts))
@@ -626,22 +648,24 @@
                                           match found)))
                         (loop path (cdr parts) (cons match found)))))))))
 
-  (define (load-named-zone who name)
-    (let ([found (find-zone-file name)])
-      (unless found
-        (raise-time-zone-not-found who name
-          (format "no zone file for ~a in ~{~a~^, ~}" name (zone-directories))))
-      (values (%make-time-zone (cdr found) (bytevector->zone-rules (read-zone-file who (car found))) #f)
-              (car found))))
+  (define (named-zone who name)
+    (let ([directory-key (zone-directory-key)])
+      (or (fresh-cached-zone (string-append directory-key name))
+          (let ([found (find-zone-file name)])
+            (unless found
+              (raise-time-zone-not-found who name
+                (format "no zone file for ~a in ~{~a~^, ~}" name (zone-directories))))
+            (cached-file-zone (string-append directory-key (cdr found))
+              (lambda ()
+                (values (%make-time-zone (cdr found) (bytevector->zone-rules (read-zone-file who (car found))) #f)
+                        (car found))))))))
 
   (define (time-zone name)
     (unless (string? name) (assertion-violationf 'time-zone "~s is not a string" name))
     (cond
       [(string-ci=? name "UTC") utc]
       [(parse-offset-identifier name) => (lambda (offset) (%make-time-zone (offset->identifier offset) #f offset))]
-      [(iana-name? name)
-       (cached-file-zone (string-append (zone-directory-key) name)
-         (lambda () (load-named-zone 'time-zone name)))]
+      [(iana-name? name) (named-zone 'time-zone name)]
       [else (raise-time-zone-not-found 'time-zone name "not a time zone identifier")]))
 
   (define (zone-directory-key)
@@ -660,18 +684,20 @@
                   (bytevector-copy! buffer 0 target 0 n)
                   (utf8->string target))))))
 
-  ;; The zone name is what follows "zoneinfo/" in the link's target, as on
-  ;; Linux and macOS, where /etc/localtime links into the zone directory.
+  ;; A zone's name is what follows "zoneinfo/" in its path, as on Linux and
+  ;; macOS, where /etc/localtime links into the zone directory.
+  (define (zone-name-in-path path)
+    (let loop ([i (fx- (string-length path) 9)])
+      (cond
+        [(fx< i 0) #f]
+        [(string=? (substring path i (fx+ i 9)) "zoneinfo/")
+         (let ([name (substring path (fx+ i 9) (string-length path))])
+           (and (iana-name? name) name))]
+        [else (loop (fx- i 1))])))
+
   (define (zone-name-from-link path)
     (let ([target (link-target path)])
-      (and target
-           (let loop ([i (fx- (string-length target) 9)])
-             (cond
-               [(fx< i 0) #f]
-               [(string=? (substring target i (fx+ i 9)) "zoneinfo/")
-                (let ([name (substring target (fx+ i 9) (string-length target))])
-                  (and (iana-name? name) name))]
-               [else (loop (fx- i 1))])))))
+      (and target (zone-name-in-path target))))
 
   (define (zone-from-file who path name)
     (cached-file-zone (string-append "\x1;" path)
@@ -698,7 +724,7 @@
          (let ([spec (if (char=? (string-ref tz 0) #\:) (substring tz 1 (string-length tz)) tz)])
            (cond
              [(and (fx> (string-length spec) 0) (char=? (string-ref spec 0) #\/))
-              (zone-from-file who spec (zone-name-from-link spec))]
+              (zone-from-file who spec (or (zone-name-in-path spec) (zone-name-from-link spec)))]
              [(guard (c [(time-zone-not-found-error? c) #f]) (time-zone spec))]
              [(posix-string->zone-rules spec) => (lambda (rules) (%make-time-zone spec rules #f))]
              [else (raise-time-zone-not-found who tz "TZ names no zone")]))])))
@@ -889,7 +915,10 @@
         (fprintf port "~a~6,'0d" (if (fx< year 0) "-" "+") (fxabs year)))
     (fprintf port "-~2,'0d-~2,'0d" month day)
     (when hour (fprintf port "T~2,'0d:~2,'0d:~2,'0d" hour minute second))
-    (when (and nanosecond (fx> nanosecond 0))
+    (when nanosecond (write-fraction port nanosecond)))
+
+  (define (write-fraction port nanosecond)
+    (unless (fx= nanosecond 0)
       (let loop ([digits (number->string (fx+ nanosecond 1000000000))] [end 10])
         (if (char=? (string-ref digits (fx- end 1)) #\0)
             (loop digits (fx- end 1))
@@ -921,10 +950,8 @@
     #f #f))
 
   (define-writer plain-time "plain-time" (t port)
-    (fprintf port " ~2,'0d:~2,'0d:~2,'0d" (%plain-time-hour t) (%plain-time-minute t)
-    (%plain-time-second t))
-    (unless (fx= (%plain-time-nanosecond t) 0)
-      (fprintf port ".~9,'0d" (%plain-time-nanosecond t))))
+    (fprintf port " ~2,'0d:~2,'0d:~2,'0d" (%plain-time-hour t) (%plain-time-minute t) (%plain-time-second t))
+    (write-fraction port (%plain-time-nanosecond t)))
 
   (define-writer plain-date-time "plain-date-time" (dt port)
     (put-char port #\space)
@@ -934,7 +961,10 @@
       (%plain-date-time-nanosecond dt)))
 
   (define-writer duration "duration" (d port)
-    (fprintf port " ~as" (/ (duration->nanoseconds d) 1000000000)))
+    (let-values ([(seconds nanosecond) (div-and-mod (abs (duration->nanoseconds d)) 1000000000)])
+      (fprintf port " ~a~a" (if (negative? (%duration-seconds d)) "-" "") seconds)
+      (write-fraction port nanosecond)
+      (put-char port #\s)))
 
   (define-writer span "span" (s port)
     (for-each

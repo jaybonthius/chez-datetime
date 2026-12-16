@@ -1,11 +1,3 @@
-;;; Compares every zone file of a zone directory with that system's zdump,
-;;; at each side of every transition from 1800 to 2150 and at random
-;;; instants between, and with Python's zoneinfo when PYTHON names a
-;;; Python 3.9 or later.
-;;;
-;;; Arguments: the zone directory, the zdump program, the Python program or
-;;; "", and a scratch folder.
-
 (import (chezscheme) (datetime) (datetime tzif))
 
 (define arguments (command-line-arguments))
@@ -57,7 +49,6 @@
 
 (define utc (time-zone "UTC"))
 
-;; "Sun Mar 10 07:00:00 2024" to seconds since 1970.
 (define (ut-seconds words)
   (let ([month (let loop ([names month-names] [k 1])
                  (if (string=? (car names) (list-ref words 1)) k (loop (cdr names) (+ k 1))))]
@@ -117,8 +108,6 @@
   (let ([i (make-instant t 0)])
     (list (time-zone-offset zone i) (time-zone-abbreviation zone i))))
 
-;; The first transition, the last, and the offset of the first local time
-;; type that is not daylight saving time, from the 64-bit block.
 (define (file-facts bv)
   (let* ([u32 (lambda (i) (bytevector-u32-ref bv i (endianness big)))]
          [v1 (+ 44 (* 5 (u32 32)) (* 6 (u32 36)) (u32 40) (* 8 (u32 28)) (u32 24) (u32 20))]

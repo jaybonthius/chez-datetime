@@ -1,6 +1,3 @@
-;;; Warnings fail the build: Chez reports wrong argument counts only as
-;;; warnings.
-
 (unless (and (equal? (call-with-values scheme-version-number list) '(10 4 1)) (threaded?))
   (errorf 'build "need threaded Chez Scheme 10.4.1, not ~a (~a)"
     (scheme-version) (if (threaded?) "threaded" "non-threaded")))
@@ -51,8 +48,9 @@
 (compile-library-handler (lambda (src obj) (compiling src obj compile-library)))
 (compile-program-handler (lambda (src obj) (compiling src obj compile-program)))
 
-;; A guard would stop the compile at the first warning; returning from the
-;; handler lets it continue and report every warning.
+;; Warnings fail the build, as Chez reports wrong argument counts only as
+;; warnings. A guard would stop the compile at the first warning; returning
+;; from the handler lets it continue and report every warning.
 (define (with-warnings-as-errors thunk)
   (guard (c [#t (report c)])
     (with-exception-handler

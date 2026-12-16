@@ -32,6 +32,7 @@
           duration? make-duration duration-seconds duration-nanosecond
           duration=? duration<? duration<=? duration>? duration>=?
           duration+ duration- duration-negate duration-abs span->duration duration->span
+          duration->time-duration time-duration->duration
 
           span span? make-span span-years span-months span-weeks span-days span-hours span-minutes
           span-seconds span-milliseconds span-microseconds span-nanoseconds span-sign span-zero?
@@ -54,7 +55,7 @@
           rfc3339->instant instant->rfc3339 zoned-date-time->rfc3339
           rfc9557->zoned-date-time zoned-date-time->rfc9557
           iso8601->instant iso8601->plain-date iso8601->plain-time iso8601->plain-date-time
-          iso8601->span plain-date->iso8601 plain-time->iso8601 plain-date-time->iso8601
+          iso8601->span instant->iso8601 plain-date->iso8601 plain-time->iso8601 plain-date-time->iso8601
           span->iso8601
 
           rfc5322->zoned-date-time zoned-date-time->rfc5322 http-date->instant instant->http-date

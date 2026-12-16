@@ -7,8 +7,6 @@
     '#("January" "February" "March" "April" "May" "June" "July" "August" "September" "October"
        "November" "December"))
 
-  ;; What a value gives a pattern; #f marks a field the value does not
-  ;; have.
   (define-record-type parts
     (sealed #t)
     (fields year month day weekday day-of-year hour minute second nanosecond
@@ -124,34 +122,73 @@
       (when (eqv? pad #\0) (put-repeated out #\0 fill))
       (put-natural out a)))
 
-  ;; The # flag as GNU's strftime, and so Emacs and date(1), have it: names
-  ;; in capitals, and AM, PM and zone abbreviations in small letters.
+  ;; Flags and widths as GNU's strftime, and so Emacs and date(1), have
+  ;; them: # puts names in capitals and AM, PM and zone abbreviations in
+  ;; small letters, ^ leaves %P alone, and a width pads text on the left.
   (define (put-text out s d)
-    (put-string out
+    (put-padded-text out
       (case (directive-letter-case d)
-        [(upper) (string-upcase s)]
+        [(upper) (if (char=? (directive-letter d) #\P) s (string-upcase s))]
         [(swap) (if (memv (directive-letter d) '(#\a #\A #\b #\B #\h)) (string-upcase s) (string-downcase s))]
-        [else s])))
+        [else s])
+      d))
 
-  (define (put-offset out offset colons)
-    (let* ([a (fxabs offset)] [h (fxquotient a 3600)] [m (fxremainder (fxquotient a 60) 60)] [s (fxremainder a 60)])
-      (define (part separator? v) (when separator? (put-char out #\:)) (put-two out v))
+  (define (put-padded-text out s d)
+    (let ([width (directive-width d)])
+      (when (and width (not (eq? (directive-pad d) 'none)))
+        (put-repeated out (if (eqv? (directive-pad d) #\0) #\0 #\space) (fx- width (string-length s))))
+      (put-string out s)))
+
+  ;; GNU writes an offset as a signed number of hours and minutes, padded
+  ;; like any number, and its seconds only for %::z and %:::z. Suffix is
+  ;; what follows the hours, and the width counts it.
+  (define (put-offset out offset colons d)
+    (let* ([a (fxabs offset)] [h (fxquotient a 3600)] [m (fxremainder (fxquotient a 60) 60)] [s (fxremainder a 60)]
+           [suffix (case colons
+                     [(0) ""]
+                     [(1) (string #\: (digit (fxquotient m 10)) (digit (fxremainder m 10)))]
+                     [(2) (string #\: (digit (fxquotient m 10)) (digit (fxremainder m 10))
+                            #\: (digit (fxquotient s 10)) (digit (fxremainder s 10)))]
+                     [else (cond
+                             [(fx> s 0) (string #\: (digit (fxquotient m 10)) (digit (fxremainder m 10))
+                                          #\: (digit (fxquotient s 10)) (digit (fxremainder s 10)))]
+                             [(fx> m 0) (string #\: (digit (fxquotient m 10)) (digit (fxremainder m 10)))]
+                             [else ""])])]
+           [lead (if (fx= colons 0) (fx+ (fx* h 100) m) h)]
+           [width (fx- (or (directive-width d) (if (fx= colons 0) 5 (fx+ 3 (string-length suffix))))
+                       (string-length suffix))]
+           [fill (fx- width (fx+ 1 (digit-count lead)))])
+      (case (directive-pad d)
+        [(#\space) (put-repeated out #\space fill)])
       (put-char out (if (fx< offset 0) #\- #\+))
-      (put-two out h)
-      (case colons
-        [(0) (part #f m) (unless (fx= s 0) (part #f s))]
-        [(1) (part #t m) (unless (fx= s 0) (part #t s))]
-        [(2) (part #t m) (part #t s)]
-        [else (when (or (fx> m 0) (fx> s 0)) (part #t m)) (when (fx> s 0) (part #t s))])))
+      (case (directive-pad d)
+        [(#\space none) (void)]
+        [else (put-repeated out #\0 fill)])
+      (put-natural out lead)
+      (put-string out suffix)))
 
-  ;; Digits is how many to write, truncating, or #f for as many as the
-  ;; nanoseconds need and at least one.
+  (define (digit v) (integer->char (fx+ 48 v)))
+
   (define (put-fraction out ns digits)
     (let ([k (or (and digits (fxmin digits 9))
                  (let loop ([k 9] [v ns])
                    (if (and (fx> k 1) (fx= (fxremainder v 10) 0)) (loop (fx- k 1) (fxquotient v 10)) k)))])
       (do ([j 0 (fx+ j 1)]) ((fx= j k))
         (put-char out (integer->char (fx+ 48 (fxremainder (fxquotient ns (power-of-ten (fx- 8 j))) 10)))))))
+
+  ;; GNU's _ turns %N's trailing zeros into spaces, and - with a width
+  ;; drops them.
+  (define (put-nanoseconds out ns d)
+    (let* ([digits (fxmin 9 (or (directive-width d) 9))]
+           [s (call-with-string-output-port (lambda (port) (put-fraction port ns digits)))]
+           [kept (let loop ([k digits])
+                   (if (and (fx> k 1) (char=? (string-ref s (fx- k 1)) #\0)) (loop (fx- k 1)) k))])
+      (case (directive-pad d)
+        [(none) (put-string out (if (directive-width d) (substring s 0 kept) s))]
+        [(#\space)
+         (put-string out (substring s 0 kept))
+         (put-repeated out #\space (fx- (or (directive-width d) 9) kept))]
+        [else (put-string out s)])))
 
   (define (week-number doy weekday first-day)
     (fxquotient (fx+ (fx- doy 1) (fx- 7 (fxmodulo (fx- weekday first-day) 7))) 7))
@@ -182,7 +219,13 @@
                       [(expansion letter)
                        => (lambda (e)
                             (let ([s (format-date-time e x)])
-                              (put-string out (if (eq? (directive-letter-case d) 'upper) (string-upcase s) s))))]
+                              (let ([s (if (and (char=? letter #\F) (> (year) 9999)
+                                                (not (directive-pad d)) (not (directive-width d)))
+                                           (string-append "+" s)
+                                           s)])
+                                (if (eq? (directive-letter-case d) 'swap)
+                                    (put-padded-text out s d)
+                                    (put-text out s d)))))]
                       [else
                        (case letter
                          [(#\%) (put-char out #\%)]
@@ -194,7 +237,7 @@
                          [(#\d) (number (need (parts-day f) "date") #\0 2)]
                          [(#\e) (number (need (parts-day f) "date") #\space 2)]
                          [(#\f) (put-fraction out (need (parts-nanosecond f) "time") (directive-width d))]
-                         [(#\N) (put-fraction out (need (parts-nanosecond f) "time") (or (directive-width d) 9))]
+                         [(#\N) (put-nanoseconds out (need (parts-nanosecond f) "time") d)]
                          [(#\G) (number (let-values ([(y w) (iso-week)]) y) #\0 4)]
                          [(#\g) (number (let-values ([(y w) (iso-week)]) (mod y 100)) #\0 2)]
                          [(#\H) (number (hour) #\0 2)]
@@ -204,14 +247,14 @@
                          [(#\l) (number (let ([h (fxmodulo (hour) 12)]) (if (fx= h 0) 12 h)) #\space 2)]
                          [(#\M) (number (need (parts-minute f) "time") #\0 2)]
                          [(#\m) (number (need (parts-month f) "date") #\0 2)]
-                         [(#\n) (put-char out #\newline)]
-                         [(#\t) (put-char out #\tab)]
+                         [(#\n) (put-text out "\n" d)]
+                         [(#\t) (put-text out "\t" d)]
                          [(#\p) (put-text out (if (fx< (hour) 12) "AM" "PM") d)]
                          [(#\P) (put-text out (if (fx< (hour) 12) "am" "pm") d)]
                          [(#\Q) (if (parts-zone-name f)
                                     (put-string out (parts-zone-name f))
                                     (put-offset out (need (parts-offset f) "zone")
-                                      (if (fx= (directive-colons d) 0) 0 1)))]
+                                      (if (fx= (directive-colons d) 0) 0 1) d))]
                          [(#\q) (number (fx+ (fxquotient (fx- (need (parts-month f) "date") 1) 3) 1) #\0 1)]
                          [(#\S) (number (need (parts-second f) "time") #\0 2)]
                          [(#\s) (number (need (parts-epoch-seconds f) "instant") #\0 1)]
@@ -223,7 +266,7 @@
                          [(#\Y) (number (year) #\0 4)]
                          [(#\y) (number (mod (year) 100) #\0 2)]
                          [(#\Z) (put-text out (need (parts-abbreviation f) "zone") d)]
-                         [(#\z) (put-offset out (need (parts-offset f) "offset") (directive-colons d))]
+                         [(#\z) (put-offset out (need (parts-offset f) "offset") (directive-colons d) d)]
                          [else (assertion-violationf who "~s has an unknown directive %~a" pattern letter)])])
                     (loop (directive-end d))))))))
       (get-output-string out)))

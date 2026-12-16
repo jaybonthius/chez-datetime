@@ -25,11 +25,9 @@
     (and (fx< i (string-length s))
          (let ([v (fx- (char->integer (string-ref s i)) 48)]) (and (fx<= 0 v 9) v))))
 
-  ;; RFC 5322's CFWS: white space and comments, which nest and quote with a
-  ;; backslash. A line break counts only before a space or tab, as folding;
-  ;; a bare LF is taken as a line end besides CRLF, since stored mail often
-  ;; has those. Depth is a counter, so nesting costs no stack. Returns the
-  ;; index after it, or #f for an unclosed comment.
+  ;; A line break counts as white space only before a space or tab, as
+  ;; folding; a bare LF is taken as a line end besides CRLF, since stored
+  ;; mail often has those. Depth is a counter, so nesting costs no stack.
   (define (skip-cfws s i)
     (let ([n (string-length s)])
       (define (blank? j) (and (fx< j n) (memv (string-ref s j) '(#\space #\tab))))
@@ -88,7 +86,7 @@
   (define (rfc5322->zoned-date-time s)
     (unless (string? s) (assertion-violationf 'rfc5322->zoned-date-time "~s is not a string" s))
     (let ([n (string-length s)])
-      (define (char? i c) (and i (fx< i n) (char=? (string-ref s i) c)))
+      (define (char-at? i c) (and i (fx< i n) (char=? (string-ref s i) c)))
       (define (separated i) (let ([j (skip-cfws s i)]) (and j (fx> j i) j)))
       (define (two-digits i k)
         (let-values ([(v j) (number s i 2)])
@@ -97,13 +95,13 @@
         (two-digits i
           (lambda (hour i)
             (let ([i (skip-cfws s i)])
-              (and (char? i #\:)
+              (and (char-at? i #\:)
                    (let ([i (skip-cfws s (fx+ i 1))])
                      (and i
                           (two-digits i
                             (lambda (minute i)
                               (let ([j (skip-cfws s i)])
-                                (if (char? j #\:)
+                                (if (char-at? j #\:)
                                     (let ([j (skip-cfws s (fx+ j 1))])
                                       (and j (two-digits j (lambda (second j) (k hour minute second j)))))
                                     (k hour minute 0 i))))))))))))
@@ -111,7 +109,7 @@
              [weekday (and i (name-index day-names s i #t))]
              [i (if weekday
                     (let ([j (skip-cfws s (fx+ i 3))])
-                      (and (char? j #\,) (skip-cfws s (fx+ j 1))))
+                      (and (char-at? j #\,) (skip-cfws s (fx+ j 1))))
                     i)])
         (and i
              (let-values ([(day i) (number s i 2)])

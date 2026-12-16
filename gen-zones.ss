@@ -1,16 +1,3 @@
-;;; Writes tests/tz from a tz release: fat.zones and slim.zones hold every
-;;; zone zic built, and zdump.txt what that release's zdump -v reports for
-;;; each, from 1800 to 2150.
-;;;
-;;; A .zones file is a sequence of entries: a zone name, a 0 byte, a 4-byte
-;;; big-endian length, then that many bytes of TZif data; a length of
-;;; #xFFFFFFFF instead marks a link, followed by the target's name and a 0
-;;; byte. zdump.txt has, for each zone, a line "Z name" or "L name target",
-;;; then for a zone a line of its local time types, each "offset abbreviation
-;;; dst" separated by " | ", then a line of transitions, each
-;;; "seconds-since-previous:type", the first counted from 1800-01-01 and
-;;; naming the type in force there.
-
 (define arguments (command-line-arguments))
 (define tree (car arguments))
 (define zdump (cadr arguments))
@@ -69,7 +56,6 @@
          [doe (+ (* yoe 365) (quotient yoe 4) (- (quotient yoe 100)) doy)])
     (+ (* era 146097) doe -719468)))
 
-;; "Sun Mar 10 07:00:00 2024 UT" to seconds since 1970.
 (define (ut-seconds words)
   (let ([month (let loop ([names month-names] [k 1])
                  (if (string=? (car names) (list-ref words 1)) k (loop (cdr names) (+ k 1))))]
@@ -146,6 +132,11 @@
         zones))
     'replace))
 
-(define fat-zones (pack (string-append tree "/fat") (string-append out "/fat.zones")))
-(pack (string-append tree "/slim") (string-append out "/slim.zones"))
-(write-zdump fat-zones (string-append tree "/fat") (string-append out "/zdump.txt"))
+;; A run that fails part way leaves the committed files as they were.
+(define (partial name) (string-append out "/" name ".partial"))
+
+(define fat-zones (pack (string-append tree "/fat") (partial "fat.zones")))
+(pack (string-append tree "/slim") (partial "slim.zones"))
+(write-zdump fat-zones (string-append tree "/fat") (partial "zdump.txt"))
+(for-each (lambda (name) (rename-file (partial name) (string-append out "/" name)))
+  '("fat.zones" "slim.zones" "zdump.txt"))

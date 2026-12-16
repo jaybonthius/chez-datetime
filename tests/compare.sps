@@ -1,10 +1,3 @@
-;;; Reads generated RFC 3339, RFC 5322 and HTTP dates, valid and mutated,
-;;; with this library and with Go's time.Parse, net/mail.ParseDate and
-;;; net/http.ParseTime, and checks that every difference is one where Go
-;;; departs from the RFC.
-;;;
-;;; Arguments: the go program and a scratch folder.
-
 (import (chezscheme) (datetime))
 
 (define arguments (command-line-arguments))
@@ -116,7 +109,6 @@
 (define valid-count 20000)
 (define mutated-count 40000)
 
-;; Go's string syntax: a quoted ASCII string with escapes.
 (define (go-quoted s)
   (call-with-string-output-port
     (lambda (port)
@@ -204,8 +196,6 @@
 (define (find-name names word)
   (find (lambda (name) (string-ci=? name word)) names))
 
-;; Matches a shape: D is a digit, F one or more digits, and any other
-;; character itself.
 (define (shape? s shape)
   (let loop ([i 0] [j 0])
     (cond

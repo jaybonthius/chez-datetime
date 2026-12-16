@@ -10,6 +10,17 @@
 (import (chezscheme) (datetime) (only (datetime civil) civil-from-days days-from-civil) (datetime tzif)
         (only (datetime values) zone-possible-offsets))
 
+
+;; random's seed is the same in every process, so a name from it collides
+;; with a folder a killed or concurrent run left; the clock and a retry do
+;; not.
+(define (fresh-directory prefix)
+  (let try ([k 0])
+    (let ([dir (format "/tmp/~a-~a-~a" prefix (time-nanosecond (current-time)) k)])
+      (if (or (= k 100) (guard (c [(i/o-error? c) #f]) (mkdir dir) #t))
+          dir
+          (try (+ k 1))))))
+
 (define-record-type results
   (fields name (mutable passed) (mutable failures) skipped))
 
@@ -31,7 +42,6 @@
 (define (check! r ok? . description)
   (if ok? (pass! r) (apply fail! r description)))
 
-;; Every day in range, against a count that steps one day at a time.
 (define (run-days)
   (let ([r (new-results "day conversions, every day from -271821-04-19 to +275760-09-13")])
     (let loop ([days -100000001] [y -271821] [m 4] [d 19])
@@ -100,10 +110,6 @@
 
 (define range-start (* 86400 (days-from-civil 1800 1 1)))
 
-;; Each side of every transition zdump reports: offset, abbreviation and
-;; DST flag, through the public procedures where they exist; and the
-;; wall-clock times either side of each transition's gap or fold, against
-;; every offset of the zone tried in turn.
 (define (run-zdump label zones-path)
   (let ([r (new-results (string-append "zones against zdump, " label))]
         [zones (read-zones zones-path)])
@@ -568,12 +574,14 @@
                [digits (to-string-options args '("fractionalSecondDigits" "timeZone"))]
                [zone (option options "timeZone")])
           (if (eq? zone 'undefined)
-              (instant->rfc3339 receiver digits)
+              (instant->iso8601 receiver digits)
               (let ([z (instant->zoned-date-time receiver (zone-argument zone))])
                 (unless (zero? (remainder (zoned-date-time-offset z) 60))
                   (skip "an offset in seconds, which Temporal rounds to the minute"))
+                (unless (<= 0 (zoned-date-time-year z) 9999)
+                  (skip "an instant in a zone outside the years 0000 to 9999, which RFC 3339 cannot write"))
                 (zoned-date-time->rfc3339 z digits))))))
-    (cons "Instant.prototype.toJSON" (lambda (receiver args) (instant->rfc3339 receiver)))
+    (cons "Instant.prototype.toJSON" (lambda (receiver args) (instant->iso8601 receiver)))
 
     (cons "PlainDate.new"
       (lambda (receiver args)
@@ -863,7 +871,9 @@
                                    [args (guard (c [(skip-reason? c) (raise c)]
                                                    [(time-zone-not-found-error? c) (skip "a zone not in the 2026f data")])
                                            (map decode (caddr call)))])
-                               (guard (c [(skip-reason? c) (raise c)] [#t 'raised])
+                               (guard (c [(skip-reason? c) (raise c)]
+                                         [(library-refusal? c) 'raised]
+                                         [#t (list 'crashed (condition-text c))])
                                  ((cdr handler) (if (eq? receiver 'none) 'undefined receiver) args)))]))])
                   (cond
                     [(skip-reason? outcome) (skip! r (skip-reason-text outcome))]
@@ -874,15 +884,32 @@
                      (skip! r "an ISO 8601 week or ordinal date, which Temporal's grammar leaves out and this library reads")]
                     [(exists non-iso-calendar-string? (caddr call))
                      (skip! r "a string naming a calendar other than ISO 8601")]
+                    [(and (pair? outcome) (eq? (car outcome) 'crashed))
+                     (fail! r method (cadr call) (caddr call) 'gave outcome 'expected expected)]
                     [else (fail! r method (cadr call) (caddr call) 'gave (if (eq? outcome 'raised) outcome (encode outcome))
                             'expected expected)]))
                 (loop)))))))
     r))
 
+;; A refusal is a condition the library raises on purpose, or one of the
+;; symbols the calls below raise for what JavaScript refuses; an error from
+;; a primitive inside the library is a failure, whatever test262 expects.
+(define exported (library-exports '(datetime)))
+
+(define (library-refusal? c)
+  (or (symbol? c)
+      (datetime-error? c)
+      (and (assertion-violation? c) (who-condition? c) (memq (condition-who c) exported) #t)))
+
+(define (condition-text c)
+  (if (condition? c)
+      (call-with-string-output-port (lambda (port) (display-condition c port)))
+      c))
+
 ;; The pinned zones, written out as a zone directory so that the calls'
 ;; zone names resolve as they do on a system.
 (define zone-directory
-  (let ([dir (format "/tmp/chez-datetime-conformance-~a" (random 1000000000))]
+  (let ([dir (fresh-directory "chez-datetime-conformance")]
         [zones (read-zones "tests/tz/fat.zones")])
     (define (ensure d)
       (unless (file-directory? d) (ensure (path-parent d)) (mkdir d)))

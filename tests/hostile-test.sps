@@ -93,8 +93,6 @@
 
 (define (u32-at! bv i v) (bytevector-u32-set! bv i v (endianness big)))
 
-;; Version 1 header counts at 20 to 43; the version 2 header follows the
-;; version 1 block.
 (define (with-count bv header-at field v)
   (let ([c (bytevector-copy bv)]) (u32-at! c (fx+ header-at (fx+ 20 (fx* 4 field))) v) c))
 
@@ -131,10 +129,13 @@
   (check-equal? 'read (outcome (lambda () (exercise (tzif->time-zone (footer-replaced new-york "\nEST5EDT,M3.2.0/-167,J365/167\n"))))))
   (check-equal? 'read (outcome (lambda () (exercise (tzif->time-zone (footer-replaced new-york "\n<-03>3<-02>,M3.5.0/-2,M10.5.0/-1\n")))))))
 
-;; A version 2 file of n transitions alternating between two types, with
-;; a footer.
 (define (tzif-with-transitions n footer)
-  (let* ([text (string->utf8 footer)]
+  (tzif-with-times (let loop ([i (- n 1)] [acc '()]) (if (< i 0) acc (loop (- i 1) (cons (+ -2000000000 (* i 3600)) acc))))
+    footer))
+
+(define (tzif-with-times times footer)
+  (let* ([n (length times)]
+         [text (string->utf8 footer)]
          [v1-size (fx+ 44 (fx+ 6 4))]
          [v2-size (fx+ 44 (fx+ (fx* n 9) (fx+ 12 8)))]
          [bv (make-bytevector (fx+ v1-size (fx+ v2-size (bytevector-length text))) 0)])
@@ -145,9 +146,11 @@
     (bytevector-copy! (string->utf8 "UTC") 0 bv (fx+ 44 6) 3)
     (let ([at v1-size])
       (header at (list 0 0 0 n 2 8))
-      (do ([i 0 (fx+ i 1)]) ((fx= i n))
-        (bytevector-s64-set! bv (fx+ at (fx+ 44 (fx* i 8))) (fx+ -2000000000 (fx* i 3600)) (endianness big))
-        (bytevector-u8-set! bv (fx+ at (fx+ 44 (fx+ (fx* n 8) i))) (fxand i 1)))
+      (let loop ([i 0] [times times])
+        (unless (null? times)
+          (bytevector-s64-set! bv (fx+ at (fx+ 44 (fx* i 8))) (car times) (endianness big))
+          (bytevector-u8-set! bv (fx+ at (fx+ 44 (fx+ (fx* n 8) i))) (fxand i 1))
+          (loop (fx+ i 1) (cdr times))))
       (let ([types (fx+ at (fx+ 44 (fx* n 9)))])
         (bytevector-s32-set! bv types -18000 (endianness big))
         (bytevector-s32-set! bv (fx+ types 6) -14400 (endianness big))
@@ -233,3 +236,33 @@
     (check-linear "a long name" (lambda (t) (parse-date-time "%B" t)) (lambda (n) (make-string n #\J)) 20000 'refused)
     (check-linear "a long zone" (lambda (t) (guard (c [(time-zone-not-found-error? c) #f]) (parse-date-time "%F %T %Q" t)))
       (lambda (n) (string-append "2026-03-08 03:30:00 " (repeat n "a/") "a")) 5000 'refused)))
+
+(define (allocation thunk)
+  (let ([before (bytes-allocated)])
+    (thunk)
+    (- (bytes-allocated) before)))
+
+(test "a zone file whose transitions end long ago is read without a table to the present"
+  (for-each
+    (lambda (t)
+      (let ([bv (tzif-with-times (list t) "\nEST5EDT,M3.2.0,M11.1.0\n")])
+        (check-equal? (list t 'read) (list t (outcome (lambda () (exercise (tzif->time-zone bv))))))
+        (check-equal? (list t #t) (list t (< (allocation (lambda () (tzif->time-zone bv))) 100000)))
+        (let ([zone (tzif->time-zone bv)])
+          (check-equal? (list t -14400) (list t (time-zone-offset zone (make-instant 1782864000 0))))
+          (check-equal? (list t -18000) (list t (time-zone-offset zone (make-instant 1767225600 0))))
+          (check-equal? (list t (make-instant 1772953200 0))
+            (list t (time-zone-next-transition zone (make-instant 1767225600 0)))))))
+    (list (- (expt 2 59)) (- (expt 2 45)) -9000000000000 -8640000000000 -5364662401)))
+
+(test "ISO 8601 years beyond the range are refused, in every form"
+  (for-each
+    (lambda (s)
+      (check-equal? (list s 'refused) (list s (outcome (lambda () (iso8601->plain-date-time s)))))
+      (check-equal? (list s 'refused) (list s (outcome (lambda () (iso8601->plain-date s)))))
+      (check-equal? (list s 'refused) (list s (outcome (lambda () (iso8601->plain-time s)))))
+      (check-equal? (list s 'refused) (list s (outcome (lambda () (rfc9557->zoned-date-time s))))))
+    '("-300000-01-01T00:00" "-999999-01-01" "-272000-W01-1" "-271822-001" "+275761-01-01T00:00" "-999999-12-31T23:59[UTC]"))
+  (for-each
+    (lambda (s) (check-equal? (list s 'refused) (list s (outcome (lambda () (iso8601->instant s))))))
+    '("-300000-01-01T00:00Z" "-999999-01-01T00:00Z" "-826863-12-31T00:00+00:00" "+999999-01-01T00:00Z")))

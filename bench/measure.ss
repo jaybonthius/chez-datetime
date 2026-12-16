@@ -53,8 +53,6 @@
 
 (define (pad n width) (let ([s (number->string n)]) (string-append (make-string (max 0 (- width (string-length s))) #\0) s)))
 
-;; RFC 3339 text from 1970 to 2100: a quarter in UTC with Z, the rest at
-;; offsets in quarter hours, with 0, 3, 6 or 9 fraction digits.
 (define rfc3339-texts
   (let ([low (utc-seconds 1970 1 1)] [high (utc-seconds 2100 1 1)] [v (make-vector 10000)])
     (do ([i 0 (fx+ i 1)]) ((fx= i 10000) v)
@@ -105,8 +103,6 @@
         (lambda (port) (put-bytevector port (cdr (assoc kind zone-files))))))
     '("fat" "slim")))
 
-;; Each trial runs the body over the inputs `rounds` times; the result is
-;; the median, fastest and slowest ns per call over 11 trials.
 (define trials 11)
 
 (define (measure name calls-per-round rounds thunk)

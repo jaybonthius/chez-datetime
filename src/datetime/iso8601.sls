@@ -1,5 +1,5 @@
 (library (datetime iso8601)
-  (export rfc3339->instant instant->rfc3339 zoned-date-time->rfc3339
+  (export rfc3339->instant instant->rfc3339 instant->iso8601 zoned-date-time->rfc3339
           rfc9557->zoned-date-time zoned-date-time->rfc9557
           iso8601->instant iso8601->plain-date iso8601->plain-time iso8601->plain-date-time
           iso8601->span plain-date->iso8601 plain-time->iso8601 plain-date-time->iso8601
@@ -38,8 +38,6 @@
 
   (define (year-length year) (if (fx<= 0 year 9999) 4 7))
 
-  ;; Years outside 0000-9999 take a sign and six digits, as ISO 8601's
-  ;; expanded representation and Temporal write them.
   (define (put-year! s i year)
     (if (fx<= 0 year 9999)
         (put-digits! s i 4 year)
@@ -47,8 +45,6 @@
           (string-set! s i (if (fx< year 0) #\- #\+))
           (put-digits! s (fx+ i 1) 6 (fxabs year)))))
 
-  ;; Digits is #f for as many as the nanoseconds need, or a count from 0 to
-  ;; 9, truncating.
   (define (fraction-length ns digits)
     (cond
       [digits (if (fx= digits 0) 0 (fx+ digits 1))]
@@ -77,8 +73,6 @@
         (string-set! s (fx+ i 6) #\:)
         (put-two-digits! s (fx+ i 7) (fxremainder a 60)))))
 
-  ;; Offset is #f for none, Z for Z, or seconds east of UTC; the suffix
-  ;; follows it. The string is made once, at its full length.
   (define (date-time-string wall ns digits offset suffix)
     (let*-values ([(days) (fxdiv wall 86400)]
                   [(secs) (fxmod wall 86400)]
@@ -106,12 +100,28 @@
         (string-copy! suffix 0 s (fx+ at ol) (string-length suffix))
         s)))
 
+  ;; RFC 3339 has four-digit years only; ISO 8601's expanded years are for
+  ;; instant->iso8601 and zoned-date-time->rfc9557, as Temporal writes them.
+  (define (check-rfc3339-year who wall x)
+    (let-values ([(year month day) (civil-from-days (fxdiv wall 86400))])
+      (unless (fx<= 0 year 9999)
+        (assertion-violationf who "~s is outside the years 0000 to 9999 that RFC 3339 writes" x))))
+
   (define instant->rfc3339
     (case-lambda
       [(i) (instant->rfc3339 i #f)]
       [(i digits)
        (check-instant 'instant->rfc3339 i)
        (check-digits 'instant->rfc3339 digits)
+       (check-rfc3339-year 'instant->rfc3339 (%instant-seconds i) i)
+       (date-time-string (%instant-seconds i) (%instant-nanosecond i) digits 'Z "")]))
+
+  (define instant->iso8601
+    (case-lambda
+      [(i) (instant->iso8601 i #f)]
+      [(i digits)
+       (check-instant 'instant->iso8601 i)
+       (check-digits 'instant->iso8601 digits)
        (date-time-string (%instant-seconds i) (%instant-nanosecond i) digits 'Z "")]))
 
   (define zoned-date-time->rfc3339
@@ -120,8 +130,10 @@
       [(z digits)
        (check-zoned-date-time 'zoned-date-time->rfc3339 z)
        (check-digits 'zoned-date-time->rfc3339 digits)
-       (let ([i (%zoned-date-time-instant z)] [offset (%zoned-date-time-offset z)])
-         (date-time-string (fx+ (%instant-seconds i) offset) (%instant-nanosecond i) digits offset ""))]))
+       (let* ([i (%zoned-date-time-instant z)] [offset (%zoned-date-time-offset z)]
+              [wall (fx+ (%instant-seconds i) offset)])
+         (check-rfc3339-year 'zoned-date-time->rfc3339 wall z)
+         (date-time-string wall (%instant-nanosecond i) digits offset ""))]))
 
   ;; Temporal rounds an offset to the minute when it writes one beside a
   ;; zone name; the name keeps the instant exact.
@@ -139,8 +151,6 @@
          (date-time-string (fx+ (%instant-seconds i) offset) (%instant-nanosecond i) digits
            (round-to-increment offset 60 'half-expand) (string-append "[" name "]")))]))
 
-  ;; RFC 3339's date-time: four-digit years, T, t or a space, and Z, z or a
-  ;; numeric offset; a second of 60 reads as 59.
   (define (rfc3339->instant s)
     (unless (string? s) (assertion-violationf 'rfc3339->instant "~s is not a string" s))
     (let ([n (string-length s)])
@@ -201,7 +211,7 @@
                                       (values #f i)))]
                                [else (values (digits-at s i 4) (fx+ i 4))])])
         (cond
-          [(not year) (values #f #f #f i)]
+          [(not (and year (fx<= -271821 year 275760))) (values #f #f #f i)]
           [(and (eqv? (char-at s i) #\-) (eqv? (char-at s (fx+ i 1)) #\W))
            (week-date year s (fx+ i 2) #t)]
           [(eqv? (char-at s i) #\W) (week-date year s (fx+ i 1) #f)]
@@ -370,8 +380,6 @@
                                 [critical? #f]
                                 [else (loop (fx+ close 1) zone #f calendar calendar-critical?)])))]))))]))))
 
-  ;; Temporal's ISO 8601 date-time strings, with ISO 8601's week and
-  ;; ordinal dates besides.
   (define (parse-temporal s)
     (let*-values ([(n) (string-length s)]
                   [(year month day i) (date-part s 0)])
@@ -551,8 +559,6 @@
        (check-digits 'plain-date-time->iso8601 digits)
        (date-time-string (plain-date-time-wall-seconds dt) (%plain-date-time-nanosecond dt) digits #f "")]))
 
-  ;; Temporal's TemporalDurationToString: the sub-second fields join the
-  ;; seconds as a fraction.
   (define (span->iso8601 s)
     (check-span 'span->iso8601 s)
     (let ([out (open-output-string)])
@@ -582,10 +588,8 @@
               (put-char out #\S)))))
       (get-output-string out)))
 
-  ;; Temporal's duration grammar: designators in either case, and a
-  ;; fraction only on the last of hours, minutes and seconds. A number of
-  ;; more than 30 digits is out of range for every field, so reading stops
-  ;; there rather than building ever larger integers.
+  ;; A number of more than 30 digits is out of range for every field, so
+  ;; reading stops there rather than building ever larger integers.
   (define (iso8601->span s)
     (check-string 'iso8601->span s)
     (let ([n (string-length s)])
@@ -623,8 +627,6 @@
         (and (fx< i n) (char-ci=? (string-ref s i) #\P)
              (date-units (fx+ i 1) '((#\Y . years) (#\M . months) (#\W . weeks) (#\D . days)) '())))))
 
-  ;; Temporal's ParseTemporalDurationStringRaw: a fractional hour or minute
-  ;; spills into the smaller units.
   (define (duration-span s fields fraction-unit fraction)
     (let* ([sign (if (char=? (string-ref s 0) #\-) -1 1)]
            [f (lambda (u) (cond [(assq u fields) => cdr] [else 0]))]

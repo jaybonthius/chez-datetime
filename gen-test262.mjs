@@ -1,10 +1,3 @@
-// Writes tests/test262/calls.scm: every call to a Temporal constructor,
-// method or getter that test262's tests for Temporal make, those of
-// built-ins and of intl402, with the
-// arguments and the result the reference polyfill gives, as data a Scheme
-// reader reads. The polyfill passes test262, so its results are the ones
-// the tests assert.
-//
 // ICU_TIMEZONE_FILES_DIR=ICU-TZ node gen-test262.mjs POLYFILL-LIB TEST262 OUT
 //   ICU-TZ: tzdata/icunew/RELEASE/44/le of https://github.com/unicode-org/icu-data,
 //     for the tz release of tests/tz, so that the polyfill's zones agree

@@ -37,8 +37,25 @@
   (check-equal? "2009-02-04T21:00:57.0123456-08:00"
     (zoned-date-time->rfc3339 (rfc9557->zoned-date-time "2009-02-04T21:00:57.0123456-08:00[-08:00]")))
   (check-equal? "1969-12-31T23:59:59.999999999Z" (instant->rfc3339 (make-instant -1 999999999)))
-  (check-equal? "+275760-09-13T00:00:00Z" (instant->rfc3339 (make-instant 8640000000000 0)))
-  (check-equal? "-000001-01-01T00:00:00Z" (instant->rfc3339 (iso8601->instant "-000001-01-01T00:00Z"))))
+  (check-equal? "9999-12-31T23:59:59Z" (instant->rfc3339 (rfc3339->instant "9999-12-31T23:59:59Z")))
+  (check-equal? "0000-01-01T00:00:00Z" (instant->rfc3339 (rfc3339->instant "0000-01-01T00:00:00Z"))))
+
+(test "RFC 3339 has four-digit years; ISO 8601 writes the rest with a sign and six digits"
+  (for-each
+    (lambda (i) (check-raises assertion-violation? (instant->rfc3339 i)))
+    (list (make-instant 8640000000000 0) (make-instant -8640000000000 0) (iso8601->instant "-000001-12-31T23:59:59Z")
+          (iso8601->instant "+010000-01-01T00:00Z")))
+  (check-raises assertion-violation?
+    (zoned-date-time->rfc3339 (instant->zoned-date-time (iso8601->instant "+010000-01-01T00:00Z") (time-zone "+01:00"))))
+  (check-raises assertion-violation?
+    (zoned-date-time->rfc3339 (instant->zoned-date-time (make-instant -62167219200 0) (time-zone "-01:00"))))
+  (check-equal? "+275760-09-13T00:00:00Z" (instant->iso8601 (make-instant 8640000000000 0)))
+  (check-equal? "-271821-04-20T00:00:00Z" (instant->iso8601 (make-instant -8640000000000 0)))
+  (check-equal? "-000001-01-01T00:00:00.5Z" (instant->iso8601 (iso8601->instant "-000001-01-01T00:00:00.5Z")))
+  (check-equal? "-000001-01-01T00:00:00.500Z" (instant->iso8601 (iso8601->instant "-000001-01-01T00:00:00.5Z") 3))
+  (for-each
+    (lambda (i) (check-equal? i (iso8601->instant (instant->iso8601 i))))
+    (list (make-instant 8640000000000 0) (make-instant -8640000000000 0) (make-instant 0 1))))
 
 (define (zoned-text s) (let ([z (rfc9557->zoned-date-time s)]) (and z (zoned-date-time->rfc9557 z))))
 
@@ -123,7 +140,7 @@
   (check-equal? #f (iso8601->instant "2024-06-01T10:00"))
   (check-equal? #f (iso8601->instant "2024-06-01"))
   (check-equal? #f (iso8601->instant "+275760-09-13T00:00:00.000000001Z"))
-  (check-equal? "-271821-04-20T00:00:00Z" (instant->rfc3339 (iso8601->instant "-271821-04-19T23:00-01:00"))))
+  (check-equal? "-271821-04-20T00:00:00Z" (instant->iso8601 (iso8601->instant "-271821-04-19T23:00-01:00"))))
 
 (define (span-text s) (let ([d (iso8601->span s)]) (and d (span->iso8601 d))))
 
