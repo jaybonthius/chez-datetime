@@ -1,0 +1,40 @@
+name: ci
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-26-intel]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: chez-datetime
+      - uses: actions/checkout@v7
+        with:
+          repository: jaybonthius/chez-test
+          ref: 0b4c95f0722ae00eb52c41c71381aa067e06e546
+          path: chez-test
+      - uses: jaybonthius/setup-chez-scheme@v1
+      - run: make deps build
+        working-directory: chez-datetime
+      - run: make -k test
+        working-directory: chez-datetime
+        timeout-minutes: 5
+      - run: make conformance
+        working-directory: chez-datetime
+        timeout-minutes: 5
+      - run: make -k test conformance LEVEL=3
+        working-directory: chez-datetime
+        timeout-minutes: 10
+      - run: make zones
+        working-directory: chez-datetime
+        timeout-minutes: 5
