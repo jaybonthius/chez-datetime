@@ -3,18 +3,7 @@
 ;;; (proposal-temporal b038883fe9c6aa871ccab3238c90daf9eb5e9b17) on the same
 ;;; tz release.
 
-(import (chezscheme) (test) (datetime))
-
-
-;; random's seed is the same in every process, so a name from it collides
-;; with a folder a killed or concurrent run left; the clock and a retry do
-;; not.
-(define (fresh-directory prefix)
-  (let try ([k 0])
-    (let ([dir (format "/tmp/~a-~a-~a" prefix (time-nanosecond (current-time)) k)])
-      (if (or (= k 100) (guard (c [(i/o-error? c) #f]) (mkdir dir) #t))
-          dir
-          (try (+ k 1))))))
+(import (chezscheme) (test-scratch) (test) (datetime))
 
 (define zone-data
   (let ([bv (call-with-port (open-file-input-port "tests/tz/fat.zones") get-bytevector-all)]
@@ -178,3 +167,15 @@
 (delete-directory (string-append zone-directory "/America"))
 (delete-directory (string-append zone-directory "/Africa"))
 (delete-directory zone-directory)
+
+(test "a day the zone skips leaves an empty window, refused as &datetime"
+  (let ([apia (instant->zoned-date-time (rfc3339->instant "2011-12-31T22:00:00Z") (zone "Pacific/Apia"))])
+    (check-equal? "2012-01-01T12:00:00+14:00[Pacific/Apia]" (text apia))
+    (check-raises datetime-error? (span-total (span [hours -30]) (time-unit day) apia))
+    (check-raises datetime-error? (span-round (span [hours -30]) (rounding [smallest day]) apia)))
+  (let* ([kiritimati (zone "Pacific/Kiritimati")]
+         [after (instant->zoned-date-time (rfc3339->instant "1994-12-31T22:00:00Z") kiritimati)]
+         [before (instant->zoned-date-time (rfc3339->instant "1994-12-31T12:00:00Z") kiritimati)])
+    (check-equal? "1995-01-01T12:00:00+14:00[Pacific/Kiritimati]" (text after))
+    (check-raises datetime-error? (zoned-date-time-until after before (rounding [largest week] [smallest day])))
+    (check-raises datetime-error? (zoned-date-time-until after before (rounding [largest year] [smallest day])))))

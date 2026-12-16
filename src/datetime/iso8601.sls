@@ -211,7 +211,7 @@
                                       (values #f i)))]
                                [else (values (digits-at s i 4) (fx+ i 4))])])
         (cond
-          [(not (and year (fx<= -271821 year 275760))) (values #f #f #f i)]
+          [(not year) (values #f #f #f i)]
           [(and (eqv? (char-at s i) #\-) (eqv? (char-at s (fx+ i 1)) #\W))
            (week-date year s (fx+ i 2) #t)]
           [(eqv? (char-at s i) #\W) (week-date year s (fx+ i 1) #f)]
@@ -231,8 +231,13 @@
         (values year month day i)
         (values #f #f #f i)))
 
+  ;; Temporal's grammar checks only a date's month and day, so a time read
+  ;; beside a date beyond the range is a time; a week or ordinal date needs a
+  ;; day count, which such a year has not.
+  (define (year-in-range? year) (fx<= -271821 year 275760))
+
   (define (ordinal-date year ordinal i s)
-    (if (and ordinal (not (digit-or-false (char-at s i))) (fx<= 1 ordinal (days-in-year year)))
+    (if (and ordinal (year-in-range? year) (not (digit-or-false (char-at s i))) (fx<= 1 ordinal (days-in-year year)))
         (let-values ([(y m d) (civil-from-days (fx+ (days-from-civil year 1 1) (fx- ordinal 1)))])
           (values y m d i))
         (values #f #f #f i)))
@@ -242,7 +247,7 @@
           [weekday (if extended?
                        (and (eqv? (char-at s (fx+ i 2)) #\-) (digits-at s (fx+ i 3) 1))
                        (digits-at s (fx+ i 2) 1))])
-      (if (and week weekday (fx<= 1 week (weeks-in-iso-year year)) (fx<= 1 weekday 7))
+      (if (and week weekday (year-in-range? year) (fx<= 1 week (weeks-in-iso-year year)) (fx<= 1 weekday 7))
           (let-values ([(y m d) (civil-from-days (days-from-iso-week year week weekday))])
             (values y m d (fx+ i (if extended? 4 3))))
           (values #f #f #f i))))
@@ -423,20 +428,20 @@
   (define (iso8601->instant s)
     (check-string 'iso8601->instant s)
     (let ([p (parse-temporal s)])
-      (and p (parsed-time p) (or (parsed-z? p) (parsed-offset p))
+      (and p (year-in-range? (parsed-year p)) (parsed-time p) (or (parsed-z? p) (parsed-offset p))
            (offset-instant (parsed-wall p) (parsed-nanosecond p) (or (parsed-offset p) 0)))))
 
   (define (iso8601->plain-date s)
     (check-string 'iso8601->plain-date s)
     (let ([p (parse-temporal s)])
-      (and p (not (parsed-z? p)) (parsed-iso-calendar? p)
+      (and p (year-in-range? (parsed-year p)) (not (parsed-z? p)) (parsed-iso-calendar? p)
            (days-in-range? (days-from-civil (parsed-year p) (parsed-month p) (parsed-day p)))
            (%make-plain-date (parsed-year p) (parsed-month p) (parsed-day p)))))
 
   (define (iso8601->plain-date-time s)
     (check-string 'iso8601->plain-date-time s)
     (let ([p (parse-temporal s)])
-      (and p (not (parsed-z? p)) (parsed-iso-calendar? p)
+      (and p (year-in-range? (parsed-year p)) (not (parsed-z? p)) (parsed-iso-calendar? p)
            (wall-in-range? (parsed-wall p) (parsed-nanosecond p))
            (wall-seconds->plain-date-time (parsed-wall p) (parsed-nanosecond p)))))
 
@@ -509,7 +514,7 @@
        (check-disambiguation who choice)
        (check-offset-conflict who conflict)
        (let ([p (parse-temporal s)])
-         (and p (parsed-zone-name p) (parsed-iso-calendar? p)
+         (and p (year-in-range? (parsed-year p)) (parsed-zone-name p) (parsed-iso-calendar? p)
               (let ([zone (time-zone (parsed-zone-name p))])
                 (if (not (parsed-time p))
                     (plain-date->zoned-date-time

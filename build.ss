@@ -4,7 +4,7 @@
 
 (define level (string->number (car (command-line-arguments))))
 (define object-root (cadr (command-line-arguments)))
-(define library-roots '("src"))
+(define library-roots '("src" "tests"))
 
 (library-directories
   (append

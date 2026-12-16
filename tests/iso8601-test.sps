@@ -122,6 +122,11 @@
     '("1214" "0102" "010203" "130112" "2021-12" "12-14" "--12-14" "24:00" "10:60" "10:00:00.1234567890"
       "10:00Z" "T00:00:00Z" "000000Z" "2099-12-01T00:00:00Z" "2024-06-01" "10:0" "10:00:" "01:0203" "0102:03")))
 
+(test "a time beside a date beyond the range is read, as Temporal's PlainTime.from reads it"
+  (check-equal? "23:24:29.684" (time-text "+340686-02-15T23:24:29.684"))
+  (check-equal? "12:00:00" (time-text "-999999-12-31T12:00"))
+  (check-equal? #f (time-text "+340686-02-30T23:24:29.684")))
+
 (define (date-time-text s) (let ([d (iso8601->plain-date-time s)]) (and d (plain-date-time->iso8601 d))))
 
 (test "ISO 8601 date-times"

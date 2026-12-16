@@ -7,19 +7,8 @@
 ;;; b038883fe9c6aa871ccab3238c90daf9eb5e9b17, ISC); make test262-data
 ;;; rebuilds it.
 
-(import (chezscheme) (datetime) (only (datetime civil) civil-from-days days-from-civil) (datetime tzif)
+(import (chezscheme) (test-scratch) (datetime) (only (datetime civil) civil-from-days days-from-civil) (datetime tzif)
         (only (datetime values) zone-possible-offsets))
-
-
-;; random's seed is the same in every process, so a name from it collides
-;; with a folder a killed or concurrent run left; the clock and a retry do
-;; not.
-(define (fresh-directory prefix)
-  (let try ([k 0])
-    (let ([dir (format "/tmp/~a-~a-~a" prefix (time-nanosecond (current-time)) k)])
-      (if (or (= k 100) (guard (c [(i/o-error? c) #f]) (mkdir dir) #t))
-          dir
-          (try (+ k 1))))))
 
 (define-record-type results
   (fields name (mutable passed) (mutable failures) skipped))
@@ -163,7 +152,6 @@
       (lambda (reason) (printf "  skipped, ~a: ~a\n" reason (hashtable-ref skipped reason 0)))
       (vector-sort string<? (hashtable-keys skipped))))
   (for-each (lambda (failure) (printf "  FAIL~{ ~s~}\n" failure)) (reverse (results-failures r))))
-
 
 ;; test262's calls, made again through this library. A call's JavaScript
 ;; arguments become the values this library takes; a call that depends on

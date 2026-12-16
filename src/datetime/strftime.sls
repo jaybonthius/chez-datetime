@@ -113,9 +113,10 @@
     (put-char out (integer->char (fx+ 48 (fxremainder v 10)))))
 
   (define (put-padded out v default-pad default-width d)
-    (let* ([pad (or (directive-pad d) default-pad)]
-           [width (or (directive-width d) default-width)]
-           [a (fxabs v)]
+    (put-number out v (or (directive-pad d) default-pad) (or (directive-width d) default-width)))
+
+  (define (put-number out v pad width)
+    (let* ([a (fxabs v)]
            [fill (fx- width (fx+ (digit-count a) (if (fx< v 0) 1 0)))])
       (when (eqv? pad #\space) (put-repeated out #\space fill))
       (when (fx< v 0) (put-char out #\-))
@@ -124,7 +125,8 @@
 
   ;; Flags and widths as GNU's strftime, and so Emacs and date(1), have
   ;; them: # puts names in capitals and AM, PM and zone abbreviations in
-  ;; small letters, ^ leaves %P alone, and a width pads text on the left.
+  ;; small letters, ^ leaves %P alone, a width pads text on the left, and
+  ;; %F's width pads its year, as GNU writes %F as %+4Y-%m-%d.
   (define (put-text out s d)
     (put-padded-text out
       (case (directive-letter-case d)
@@ -140,8 +142,7 @@
       (put-string out s)))
 
   ;; GNU writes an offset as a signed number of hours and minutes, padded
-  ;; like any number, and its seconds only for %::z and %:::z. Suffix is
-  ;; what follows the hours, and the width counts it.
+  ;; like any number, and its seconds only for %::z and %:::z.
   (define (put-offset out offset colons d)
     (let* ([a (fxabs offset)] [h (fxquotient a 3600)] [m (fxremainder (fxquotient a 60) 60)] [s (fxremainder a 60)]
            [suffix (case colons
@@ -219,13 +220,14 @@
                       [(expansion letter)
                        => (lambda (e)
                             (let ([s (format-date-time e x)])
-                              (let ([s (if (and (char=? letter #\F) (> (year) 9999)
-                                                (not (directive-pad d)) (not (directive-width d)))
-                                           (string-append "+" s)
-                                           s)])
-                                (if (eq? (directive-letter-case d) 'swap)
-                                    (put-padded-text out s d)
-                                    (put-text out s d)))))]
+                              (cond
+                                [(and (char=? letter #\F) (directive-width d))
+                                 (put-number out (year) (or (directive-pad d) #\0) (fx- (directive-width d) 6))
+                                 (put-string out (substring s (fx- (string-length s) 6) (string-length s)))]
+                                [(eq? (directive-letter-case d) 'swap) (put-padded-text out s d)]
+                                [(and (char=? letter #\F) (> (year) 9999) (not (directive-pad d)))
+                                 (put-text out (string-append "+" s) d)]
+                                [else (put-text out s d)])))]
                       [else
                        (case letter
                          [(#\%) (put-char out #\%)]

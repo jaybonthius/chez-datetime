@@ -4,7 +4,7 @@ TEST_DIR ?= ../chez-test
 LEVEL ?= 2
 OBJ := build/o$(LEVEL)
 DEPENDENCIES := $(TEST_DIR)/build/obj/src
-LIBDIRS := src::$(OBJ)/src:$(DEPENDENCIES)
+LIBDIRS := src::$(OBJ)/src:tests::$(OBJ)/tests:$(DEPENDENCIES)
 TESTS := $(sort $(wildcard tests/*-test.sps))
 
 .PHONY: deps build test bench conformance zones compare tz-data test262-data clean $(TESTS:%=run/%)

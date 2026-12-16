@@ -255,14 +255,18 @@
             (list t (time-zone-next-transition zone (make-instant 1767225600 0)))))))
     (list (- (expt 2 59)) (- (expt 2 45)) -9000000000000 -8640000000000 -5364662401)))
 
-(test "ISO 8601 years beyond the range are refused, in every form"
+(test "ISO 8601 dates beyond the range are refused, and a time beside one is read, as Temporal reads it"
   (for-each
-    (lambda (s)
+    (lambda (s time)
       (check-equal? (list s 'refused) (list s (outcome (lambda () (iso8601->plain-date-time s)))))
       (check-equal? (list s 'refused) (list s (outcome (lambda () (iso8601->plain-date s)))))
-      (check-equal? (list s 'refused) (list s (outcome (lambda () (iso8601->plain-time s)))))
+      (check-equal? (list s time)
+        (list s (let ([t (guard (c [(datetime-error? c) 'refused]) (iso8601->plain-time s))])
+                  (if (plain-time? t) (plain-time->iso8601 t) t))))
       (check-equal? (list s 'refused) (list s (outcome (lambda () (rfc9557->zoned-date-time s))))))
-    '("-300000-01-01T00:00" "-999999-01-01" "-272000-W01-1" "-271822-001" "+275761-01-01T00:00" "-999999-12-31T23:59[UTC]"))
+    '("-300000-01-01T00:00" "-999999-01-01" "-272000-W01-1" "-271822-001" "+275761-01-01T00:00" "-999999-12-31T23:59[UTC]"
+      "-272000-W01-1T10:00" "+999999-366T10:00")
+    '("00:00:00" #f #f #f "00:00:00" "23:59:00" #f #f))
   (for-each
     (lambda (s) (check-equal? (list s 'refused) (list s (outcome (lambda () (iso8601->instant s))))))
     '("-300000-01-01T00:00Z" "-999999-01-01T00:00Z" "-826863-12-31T00:00+00:00" "+999999-01-01T00:00Z")))

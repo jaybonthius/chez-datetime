@@ -311,6 +311,8 @@
       (let* ([numerator (- dest-ns start-ns)]
              [denominator (- end-ns start-ns)]
              [rounded (cond
+                        [(zero? denominator)
+                         (raise-datetime-error who "time zone skips the whole unit to round to" start-ns)]
                         [(zero? numerator) (abs r1)]
                         [(= numerator denominator) (abs r2)]
                         [else (apply-unsigned-mode (abs r1) (abs r2)
@@ -504,7 +506,6 @@
                 (lambda (largest smallest mode increment)
                   (negate-span (compute 'since a b largest smallest mode increment #t))))])))]))
 
-  ;; round takes no largest unit and needs a smallest one.
   (define (round-arguments who r k)
     (check-rounding who r)
     (when (%rounding-largest r) (assertion-violationf who "~s gives a largest unit, which rounding does not take" r))

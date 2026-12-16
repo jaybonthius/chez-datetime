@@ -5,18 +5,7 @@
 ;;; time_zone_tzif_to_datetime tests; the POSIX cases are jiff-core's
 ;;; tz/posix.rs tests and Go's TestTzset.
 
-(import (chezscheme) (test) (datetime) (only (datetime values) zone-possible-offsets))
-
-
-;; random's seed is the same in every process, so a name from it collides
-;; with a folder a killed or concurrent run left; the clock and a retry do
-;; not.
-(define (fresh-directory prefix)
-  (let try ([k 0])
-    (let ([dir (format "/tmp/~a-~a-~a" prefix (time-nanosecond (current-time)) k)])
-      (if (or (= k 100) (guard (c [(i/o-error? c) #f]) (mkdir dir) #t))
-          dir
-          (try (+ k 1))))))
+(import (chezscheme) (test-scratch) (test) (datetime) (only (datetime values) zone-possible-offsets))
 
 (define (read-file path) (call-with-port (open-file-input-port path) get-bytevector-all))
 
@@ -514,13 +503,15 @@
     (delete-directory (string-append dir "/Asia"))
     (delete-directory dir)))
 
-(test "test scratch folders are fresh even when one of the same prefix exists"
-  (let ([a (fresh-directory "chez-datetime-zone-test")] [b (fresh-directory "chez-datetime-zone-test")])
-    (check (not (string=? a b)))
-    (check (file-directory? a))
-    (check (file-directory? b))
-    (delete-directory a)
-    (delete-directory b)))
+(test "test scratch folders are fresh even when one of the same name exists"
+  (let* ([stamp (time-nanosecond (current-time))]
+         [taken (format "/tmp/chez-datetime-zone-test-~a-0" stamp)])
+    (mkdir taken)
+    (let ([dir (fresh-directory "chez-datetime-zone-test" stamp)])
+      (check-equal? (format "/tmp/chez-datetime-zone-test-~a-1" stamp) dir)
+      (check (file-directory? dir))
+      (delete-directory dir))
+    (delete-directory taken)))
 
 (for-each delete-file (list (string-append scratch "/America/New_York") (string-append scratch "/Tokyo")))
 (delete-directory (string-append scratch "/America"))
