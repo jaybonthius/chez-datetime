@@ -35,6 +35,17 @@ jobs:
       - run: make -k test conformance LEVEL=3
         working-directory: chez-datetime
         timeout-minutes: 10
-      - run: make zones
+      - uses: actions/checkout@v7
+        if: runner.os == 'macOS'
+        with:
+          repository: eggert/tz
+          ref: a6cb1a1cebcc96269a02b25323c1a9424e3349a8
+          path: tz
+      # macOS's zdump reads no rule with a negative time, such as Greenland's
+      # M3.5.0/-1, and gives standard time all year past a file's last
+      # transition; tzcode's zdump reads the same files as RFC 9636 says.
+      - run: make -C tz zdump
+        if: runner.os == 'macOS'
+      - run: make zones ZDUMP=${{ runner.os == 'macOS' && '../tz/zdump' || 'zdump' }}
         working-directory: chez-datetime
         timeout-minutes: 5
