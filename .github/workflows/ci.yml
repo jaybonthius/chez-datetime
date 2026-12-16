@@ -44,7 +44,9 @@ jobs:
       # macOS's zdump reads no rule with a negative time, such as Greenland's
       # M3.5.0/-1, and gives standard time all year past a file's last
       # transition; tzcode's zdump reads the same files as RFC 9636 says.
-      - run: make -C tz zdump
+      # Homebrew's libintl.h on the Intel image would turn on gettext,
+      # which zdump does not link.
+      - run: make -C tz CFLAGS=-DHAVE_GETTEXT=0 zdump
         if: runner.os == 'macOS'
       - run: make zones ZDUMP=${{ runner.os == 'macOS' && '../tz/zdump' || 'zdump' }}
         working-directory: chez-datetime
