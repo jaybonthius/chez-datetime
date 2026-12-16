@@ -32,6 +32,10 @@ conformance: build
 	$(CAP) $(SCHEME) -q --libdirs '$(LIBDIRS)' --compile-imported-libraries --optimize-level $(LEVEL) \
 	  --program tests/conformance.sps
 
+# Level 3 removes Chez's safety checks, so its figures show what they cost.
+bench:
+	$(CAP) $(SCHEME) -q --script bench/bench.ss $(SCHEME)
+
 ZONEINFO ?= /usr/share/zoneinfo
 ZDUMP ?= zdump
 PYTHON ?= python3

@@ -5,7 +5,7 @@
           iso8601->span plain-date->iso8601 plain-time->iso8601 plain-date-time->iso8601
           span->iso8601
           put-two-digits! put-digits! year-length put-year! fraction-length put-fraction!
-          check-digits)
+          check-digits power-of-ten)
   (import (chezscheme) (datetime civil) (datetime conditions) (datetime values)
           (datetime arithmetic))
 
@@ -21,6 +21,10 @@
                (let ([d (digit-at s j)]) (and d (loop (fx+ j 1) (fx+ (fx* v 10) d))))))))
 
   (define (char-at s i) (and (fx< i (string-length s)) (string-ref s i)))
+
+  (define powers-of-ten '#(1 10 100 1000 10000 100000 1000000 10000000 100000000 1000000000))
+
+  (define (power-of-ten k) (vector-ref powers-of-ten k))
 
   (define (put-two-digits! s i v)
     (string-set! s i (integer->char (fx+ 48 (fxquotient v 10))))
@@ -55,7 +59,7 @@
   (define (put-fraction! s i ns len)
     (unless (fx= len 0)
       (string-set! s i #\.)
-      (put-digits! s (fx+ i 1) (fx- len 1) (fxquotient ns (expt 10 (fx- 10 len))))))
+      (put-digits! s (fx+ i 1) (fx- len 1) (fxquotient ns (power-of-ten (fx- 10 len))))))
 
   (define (check-digits who digits)
     (unless (or (not digits) (and (fixnum? digits) (fx<= 0 digits 9)))
@@ -169,7 +173,7 @@
             [(and d nine-at-most?) (values #f j)]
             [d (loop (fx+ j 1) v)]
             [(fx= j i) (values #f j)]
-            [else (values (fx* v (expt 10 (fx- 9 (fxmin 9 (fx- j i))))) j)])))))
+            [else (values (fx* v (power-of-ten (fx- 9 (fxmin 9 (fx- j i))))) j)])))))
 
   (define (rfc3339-offset s i n)
     (let ([c (string-ref s i)])

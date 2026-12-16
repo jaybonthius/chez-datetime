@@ -463,13 +463,18 @@
   (define (check-time-zone who x)
     (unless (time-zone? x) (assertion-violationf who "~s is not a time zone" x)))
 
-  (define (two-digits n) (if (fx< n 10) (string-append "0" (number->string n)) (number->string n)))
-
   (define (offset->identifier offset)
-    (let* ([a (fxabs offset)] [seconds (fxremainder a 60)])
-      (string-append (if (fx< offset 0) "-" "+") (two-digits (fxquotient a 3600)) ":"
-        (two-digits (fxremainder (fxquotient a 60) 60))
-        (if (fx= seconds 0) "" (string-append ":" (two-digits seconds))))))
+    (let* ([a (fxabs offset)]
+           [seconds (fxremainder a 60)]
+           [s (make-string (if (fx= seconds 0) 6 9) #\:)])
+      (define (two! i v)
+        (string-set! s i (integer->char (fx+ 48 (fxquotient v 10))))
+        (string-set! s (fx+ i 1) (integer->char (fx+ 48 (fxremainder v 10)))))
+      (string-set! s 0 (if (fx< offset 0) #\- #\+))
+      (two! 1 (fxquotient a 3600))
+      (two! 4 (fxremainder (fxquotient a 60) 60))
+      (unless (fx= seconds 0) (two! 7 seconds))
+      s))
 
   (define utc (%make-time-zone "UTC" #f 0))
 

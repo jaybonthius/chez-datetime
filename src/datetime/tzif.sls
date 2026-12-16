@@ -11,11 +11,13 @@
     (fields kind month week weekday number))
 
   ;; Offsets and transition times are in seconds; a transition time is wall
-  ;; clock time in the offset in force before it.
+  ;; clock time in the offset in force before it. Interior is whether every
+  ;; year's transitions fall more than a week inside that year, in the same
+  ;; order.
   (define-record-type posix-rule
     (sealed #t)
     (fields std-type std-offset dst-type dst-offset
-            start-day start-time end-day end-time all-year?))
+            start-day start-time end-day end-time all-year? interior?))
 
   ;; Entry 0 of times is the least fixnum, so every instant has an entry at
   ;; or before it; its type is time type 0, which RFC 9636 gives to instants
@@ -140,16 +142,18 @@
               (fx- n (if (and (leap-year? year) (fx>= n 60)) 0 1))))]
       [else (fx+ (days-from-civil year 1 1) (rule-day-number day))]))
 
+  (define (rule-start rule year)
+    (fx- (fx+ (fx* 86400 (rule-day-days (posix-rule-start-day rule) year)) (posix-rule-start-time rule))
+         (posix-rule-std-offset rule)))
+
+  (define (rule-end rule year)
+    (fx- (fx+ (fx* 86400 (rule-day-days (posix-rule-end-day rule) year)) (posix-rule-end-time rule))
+         (posix-rule-dst-offset rule)))
+
   ;; A year's two transitions as (time . type) pairs, in rule order.
   (define (rule-year rule year)
-    (list (cons (fx- (fx+ (fx* 86400 (rule-day-days (posix-rule-start-day rule) year))
-                          (posix-rule-start-time rule))
-                     (posix-rule-std-offset rule))
-                (posix-rule-dst-type rule))
-          (cons (fx- (fx+ (fx* 86400 (rule-day-days (posix-rule-end-day rule) year))
-                          (posix-rule-end-time rule))
-                     (posix-rule-dst-offset rule))
-                (posix-rule-std-type rule))))
+    (list (cons (rule-start rule year) (posix-rule-dst-type rule))
+          (cons (rule-end rule year) (posix-rule-std-type rule))))
 
   ;; The transitions of years first to last, sorted; of two at the same
   ;; instant only the later year's counts, as POSIX evaluates a rule within
@@ -169,13 +173,38 @@
   (define (rule-constant-type rule)
     (if (posix-rule-all-year? rule) (posix-rule-dst-type rule) (posix-rule-std-type rule)))
 
+  ;; Rule times reach 167 hours either side of a day, so only near its end
+  ;; can a year see the next year's transitions.
+  (define year-overlap (fx* 8 86400))
+
+  ;; The type of the latest transition at or before t, the later of two at
+  ;; one instant winning, as in rule-window. When a rule's transitions stay
+  ;; inside their year, t's year alone decides.
   (define (rule-type-at rule t)
-    (let ([year (year-of-seconds t)])
-      (let ([window (rule-window rule (fx- year 1) (fx+ year 1))])
-        (if (null? window)
-            (rule-constant-type rule)
-            (let loop ([ts window] [type (cdar (last-pair window))])
-              (if (or (null? ts) (fx> (caar ts) t)) type (loop (cdr ts) (cdar ts))))))))
+    (cond
+      [(or (not (posix-rule-dst-type rule)) (posix-rule-all-year? rule)) (rule-constant-type rule)]
+      [(posix-rule-interior? rule)
+       (let* ([year (year-of-seconds t)] [start (rule-start rule year)] [end (rule-end rule year)])
+         (cond
+           [(fx< start end) (if (and (fx<= start t) (fx< t end)) (posix-rule-dst-type rule) (posix-rule-std-type rule))]
+           [(fx> start end) (if (and (fx<= end t) (fx< t start)) (posix-rule-std-type rule) (posix-rule-dst-type rule))]
+           [else (rule-type-around rule t)]))]
+      [else (rule-type-around rule t)]))
+
+  (define (rule-type-around rule t)
+    (let* ([year (year-of-seconds t)]
+           [last (if (fx>= t (fx- (fx* 86400 (days-from-civil (fx+ year 1) 1 1)) year-overlap)) (fx+ year 1) year)])
+      (let loop ([y (fx- year 1)] [best-time (least-fixnum)] [best-type (posix-rule-std-type rule)])
+        (if (fx> y last)
+            best-type
+            (let* ([start (rule-start rule y)]
+                   [end (rule-end rule y)]
+                   [start-counts? (and (fx<= start t) (fx>= start best-time))]
+                   [best-time (if start-counts? start best-time)]
+                   [best-type (if start-counts? (posix-rule-dst-type rule) best-type)])
+              (if (and (fx<= end t) (fx>= end best-time))
+                  (loop (fx+ y 1) end (posix-rule-std-type rule))
+                  (loop (fx+ y 1) best-time best-type)))))))
 
   ;; Rules repeat each year, so three windows of three years either show an
   ;; offset change or show that none comes.
@@ -303,6 +332,12 @@
            (fx* 86400 (if (and leap? (fx>= n 59)) (fx+ n 1) n)))]
         [(zero-based) (fx* 86400 (rule-day-number d))]
         [else #f]))
+    ;; Julian days swap order across leap years, and the weeks of one month
+    ;; can, so only months two apart keep their order every year.
+    (define (interior? start end)
+      (and (eq? (rule-day-kind start) 'month) (eq? (rule-day-kind end) 'month)
+           (fx<= 2 (rule-day-month start) 11) (fx<= 2 (rule-day-month end) 11)
+           (fx>= (fxabs (fx- (rule-day-month start) (rule-day-month end))) 2)))
     (define (all-year? start start-time end end-time std dst)
       (for-all
         (lambda (leap?)
@@ -336,7 +371,8 @@
                                                           (fx+ first-type 1) dst-offset
                                                           start start-time end end-time
                                                           (all-year? start start-time end end-time
-                                                            std-offset dst-offset)))))))))))])
+                                                            std-offset dst-offset)
+                                                          (interior? start end)))))))))))])
                         (if (memv (char-at i) '(#\, #f))
                             (rules (fx+ std-offset 3600) i)
                             (clock i 2 24 (lambda (dst-west i) (rules (fx- 0 dst-west) i))))))))))))))
@@ -428,14 +464,16 @@
                        (unless (fx< 31 b 127) (bad "TZif abbreviation is not printable ASCII"))
                        (string-set! s (fx- k index) (integer->char b)))))]
                 [else (loop (fx+ j 1))])))))
-      (let ([times (make-fxvector (fx+ time 1) (least-fixnum))]
-            [types (make-fxvector (fx+ time 1) 0)])
+      (let ([times (make-fxvector (fx+ time 1))]
+            [types (make-fxvector (fx+ time 1))])
+        (fxvector-set! times 0 (least-fixnum))
+        (fxvector-set! types 0 0)
         (do ([i 0 (fx+ i 1)]) ((fx= i time))
           (let ([t (if (fx= time-size 8)
                        (bytevector-s64-ref bv (fx+ at (fx* i 8)) (endianness big))
                        (bytevector-s32-ref bv (fx+ at (fx* i 4)) (endianness big)))]
                 [k (bytevector-u8-ref bv (fx+ indexes-at i))])
-            (unless (<= earliest-time t latest-time) (bad "TZif transition time out of range" t))
+            (unless (and (fixnum? t) (fx<= earliest-time t latest-time)) (bad "TZif transition time out of range" t))
             (unless (or (fx= i 0) (fx> t (fxvector-ref times i)))
               (bad "TZif transition times are not ascending"))
             (unless (fx< k type) (bad "TZif type index out of range"))
@@ -458,7 +496,7 @@
   ;; A footer without DST rules is one type in force after the last
   ;; transition.
   (define (posix-only-rule type)
-    (make-posix-rule type 0 #f 0 #f 0 #f 0 #f))
+    (make-posix-rule type 0 #f 0 #f 0 #f 0 #f #f))
 
   (define (fatten times types offsets dst abbreviations rule footer)
     (let* ([n (fxvector-length times)]
@@ -468,11 +506,12 @@
                     (rule-window rule (year-of-seconds last)
                       (fxmax fatten-through-year (fx+ (year-of-seconds last) 1))))]
            [m (fx+ n (length added))]
-           [all-times (make-fxvector m)]
-           [all-types (make-fxvector m)])
-      (do ([i 0 (fx+ i 1)]) ((fx= i n))
-        (fxvector-set! all-times i (fxvector-ref times i))
-        (fxvector-set! all-types i (fxvector-ref types i)))
+           [all-times (if (null? added) times (make-fxvector m))]
+           [all-types (if (null? added) types (make-fxvector m))])
+      (unless (null? added)
+        (do ([i 0 (fx+ i 1)]) ((fx= i n))
+          (fxvector-set! all-times i (fxvector-ref times i))
+          (fxvector-set! all-types i (fxvector-ref types i))))
       (fxvector-set! all-types (fx- n 1) (rule-type-at rule last))
       (let loop ([i n] [added added])
         (unless (null? added)
@@ -486,18 +525,17 @@
       (do ([i 0 (fx+ i 1)]) ((fx= i na)) (fxvector-set! v i (fxvector-ref a i)))
       (do ([i 0 (fx+ i 1)]) ((fx= i (fxvector-length b)) v) (fxvector-set! v (fx+ na i) (fxvector-ref b i)))))
 
+  ;; Separate is whether each transition's gap or fold ends before the
+  ;; next begins.
   (define (finish times types offsets dst abbreviations rule rule-only? footer)
-    (let* ([n (fxvector-length times)] [walls (make-fxvector n (least-fixnum))])
-      (do ([i 1 (fx+ i 1)]) ((fx= i n))
-        (fxvector-set! walls i
-          (fx+ (fxvector-ref times i)
-               (fxmin (fxvector-ref offsets (fxvector-ref types (fx- i 1)))
-                      (fxvector-ref offsets (fxvector-ref types i))))))
-      (make-zone-rules times walls types offsets dst abbreviations rule rule-only? footer
-        (let loop ([i 2])
-          (or (fx>= i n)
-              (and (fx>= (fxvector-ref walls i)
-                         (fx+ (fxvector-ref times (fx- i 1))
-                              (fxmax (fxvector-ref offsets (fxvector-ref types (fx- i 2)))
-                                     (fxvector-ref offsets (fxvector-ref types (fx- i 1))))))
-                   (loop (fx+ i 1)))))))))
+    (let* ([n (fxvector-length times)] [walls (make-fxvector n)])
+      (fxvector-set! walls 0 (least-fixnum))
+      (let loop ([i 1] [previous-offset (fxvector-ref offsets (fxvector-ref types 0))] [previous-end #f] [separate? #t])
+        (if (fx= i n)
+            (make-zone-rules times walls types offsets dst abbreviations rule rule-only? footer separate?)
+            (let* ([t (fxvector-ref times i)]
+                   [offset (fxvector-ref offsets (fxvector-ref types i))]
+                   [wall (fx+ t (fxmin previous-offset offset))])
+              (fxvector-set! walls i wall)
+              (loop (fx+ i 1) offset (fx+ t (fxmax previous-offset offset))
+                (and separate? (or (not previous-end) (fx>= wall previous-end))))))))))

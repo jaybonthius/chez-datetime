@@ -9,13 +9,17 @@
 
   (define (name-index names s i ignore-case?)
     (let ([n (string-length s)])
+      (define (match? name)
+        (let ([len (string-length name)])
+          (and (fx<= (fx+ i len) n)
+               (let loop ([j 0])
+                 (or (fx= j len)
+                     (and (let ([a (string-ref name j)] [b (string-ref s (fx+ i j))])
+                            (if ignore-case? (char-ci=? a b) (char=? a b)))
+                          (loop (fx+ j 1))))))))
       (let loop ([k 0])
         (and (fx< k (vector-length names))
-             (let* ([name (vector-ref names k)] [end (fx+ i (string-length name))])
-               (if (and (fx<= end n)
-                        ((if ignore-case? string-ci=? string=?) name (substring s i end)))
-                   k
-                   (loop (fx+ k 1))))))))
+             (if (match? (vector-ref names k)) k (loop (fx+ k 1)))))))
 
   (define (digit-at s i)
     (and (fx< i (string-length s))
