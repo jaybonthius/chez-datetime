@@ -5,7 +5,7 @@
 ;;; time_zone_tzif_to_datetime tests; the POSIX cases are jiff-core's
 ;;; tz/posix.rs tests and Go's TestTzset.
 
-(import (chezscheme) (test-scratch) (test) (datetime) (only (datetime values) zone-possible-offsets))
+(import (chezscheme) (test-scratch) (test) (datetime) (only (datetime values) zone-possible-offsets local-time-zone-from))
 
 (define (read-file path) (call-with-port (open-file-input-port path) get-bytevector-all))
 
@@ -427,6 +427,104 @@
       (check (time-zone? (local-time-zone)))
       (when (and (file-symbolic-link? "/etc/localtime") (file-exists? "/etc/localtime"))
         (check (string? (time-zone-name (local-time-zone))))))))
+
+(define symlink
+  (begin
+    (load-shared-object #f)
+    (let ([c-symlink (foreign-procedure "symlink" (string string) int)])
+      (lambda (target path)
+        (unless (zero? (c-symlink target path)) (error 'symlink "failed" target path))))))
+
+;; File times are coarse: a link made in the clock tick of the one it
+;; replaces would have the same change time.
+(define (next-tick) (sleep (make-time 'time-duration 50000000 0)))
+
+(test "the local zone is kept while TZ keeps its value, and found again when TZ changes"
+  (with-environment "TZDIR" scratch
+    (lambda ()
+      (with-environment "TZ" "America/New_York"
+        (lambda ()
+          (let ([zone (local-time-zone)])
+            (check-equal? "America/New_York" (time-zone-name zone))
+            (check (eq? zone (local-time-zone)))
+            (putenv "TZ" "Tokyo")
+            (check-equal? "Tokyo" (time-zone-name (local-time-zone)))
+            (putenv "TZ" "EST5EDT,M3.2.0,M11.1.0")
+            (check-equal? "EST5EDT,M3.2.0,M11.1.0" (time-zone-name (local-time-zone)))
+            (putenv "TZ" "Europe/Nowhere")
+            (check-equal? (time-zone "UTC") (local-time-zone))
+            (putenv "TZ" "America/New_York")
+            (check-equal? zone (local-time-zone))))))))
+
+(test "with TZ unset, the local time file is checked on every call: a repointed link or a replaced file is read at once"
+  (let ([link (string-append scratch "/localtime")]
+        [tokyo (string-append scratch "/local-tokyo")]
+        [new-york (string-append scratch "/local-new-york")])
+    (define (offset) (time-zone-offset (local-time-zone-from link) (make-instant 0 0)))
+    (copy-file "tests/tz/jiff/asia-tokyo.tzif" tokyo)
+    (copy-file "tests/tz/jiff/america-new-york.tzif" new-york)
+    (with-environment "TZ" #f
+      (lambda ()
+        (check-equal? 0 (offset))
+        (symlink tokyo link)
+        (check-equal? 32400 (offset))
+        (check (eq? (local-time-zone-from link) (local-time-zone-from link)))
+        (next-tick)
+        (delete-file link)
+        (symlink new-york link)
+        (check-equal? -18000 (offset))
+        (next-tick)
+        (copy-file "tests/tz/jiff/asia-tokyo.tzif" (string-append new-york ".new"))
+        (rename-file (string-append new-york ".new") new-york)
+        (check-equal? 32400 (offset))
+        (delete-file link)
+        (check-equal? 0 (offset))))
+    (delete-file tokyo)
+    (delete-file new-york)))
+
+(test "with TZ unset, a local time link into a zone directory gives the zone of that name, and a repointed one the new zone"
+  (let* ([dir (string-append scratch "/linked/zoneinfo")] [link (string-append scratch "/linked/localtime")])
+    (mkdir (string-append scratch "/linked"))
+    (mkdir dir)
+    (mkdir (string-append dir "/Asia"))
+    (mkdir (string-append dir "/America"))
+    (copy-file "tests/tz/jiff/asia-tokyo.tzif" (string-append dir "/Asia/Tokyo"))
+    (copy-file "tests/tz/jiff/america-new-york.tzif" (string-append dir "/America/New_York"))
+    (with-environment "TZDIR" dir
+      (lambda ()
+        (with-environment "TZ" #f
+          (lambda ()
+            (symlink (string-append dir "/Asia/Tokyo") link)
+            (check-equal? "Asia/Tokyo" (time-zone-name (local-time-zone-from link)))
+            (next-tick)
+            (delete-file link)
+            (symlink (string-append dir "/America/New_York") link)
+            (check-equal? "America/New_York" (time-zone-name (local-time-zone-from link)))))))
+    (delete-file link)
+    (delete-file (string-append dir "/Asia/Tokyo"))
+    (delete-file (string-append dir "/America/New_York"))
+    (for-each delete-directory
+      (list (string-append dir "/Asia") (string-append dir "/America") dir (string-append scratch "/linked")))))
+
+(test "threads asking for the local zone at once all get it"
+  (with-environment "TZDIR" scratch
+    (lambda ()
+      (with-environment "TZ" "America/New_York"
+        (lambda ()
+          (let* ([results (make-vector 8 #f)]
+                 [threads (map (lambda (i)
+                                 (fork-thread
+                                   (lambda ()
+                                     (vector-set! results i
+                                       (let loop ([n 0] [names '()])
+                                         (if (fx= n 2000)
+                                             names
+                                             (loop (fx+ n 1)
+                                                   (let ([name (time-zone-name (local-time-zone))])
+                                                     (if (member name names) names (cons name names))))))))))
+                               (iota 8))])
+            (for-each thread-join threads)
+            (check-equal? (make-list 8 '("America/New_York")) (vector->list results))))))))
 
 (test "a TZ that names no zone, or a zone file that cannot be read, gives UTC, as glibc and Go do"
   (let ([not-a-zone (string-append scratch "/not-a-zone")])

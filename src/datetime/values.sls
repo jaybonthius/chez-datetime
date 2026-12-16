@@ -49,7 +49,7 @@
 
           time-zone? time-zone time-zone-name %time-zone-name fixed-time-zone
           posix-time-zone tzif->time-zone
-          local-time-zone check-time-zone
+          local-time-zone local-time-zone-from check-time-zone
           time-zone-offset time-zone-abbreviation time-zone-offset-seconds
           time-zone-next-transition time-zone-previous-transition
           zone-possible-offsets zone-transition-after wall->instant
@@ -699,40 +699,78 @@
     (let ([target (link-target path)])
       (and target (zone-name-in-path target))))
 
-  (define (zone-from-file who path name)
-    (cached-file-zone (string-append "\x1;" path)
-      (lambda ()
-        (values (%make-time-zone name (bytevector->zone-rules (read-zone-file who path)) #f) path))))
-
   ;; TZ as POSIX and glibc read it: unset means /etc/localtime, empty means
   ;; UTC, a leading colon or slash names a file, and anything else is a zone
   ;; name or a POSIX TZ string. A TZ that names no zone, or a zone file that
   ;; cannot be read, gives UTC, as glibc and Go's time.Local do, so that a
   ;; program shows times wherever it runs.
-  (define (local-time-zone)
+  ;; Returns the zone and, when it was found by name in the zone directory,
+  ;; that name.
+  (define (find-local-time-zone tz localtime)
     (define who 'local-time-zone)
     (define (file-zone-or-utc path name)
       (guard (c [(or (datetime-error? c) (i/o-error? c)) utc])
-        (zone-from-file who path name)))
-    (let ([tz (getenv "TZ")])
-      (cond
-        [(not tz)
-         (if (file-exists? "/etc/localtime")
-             (let ([name (zone-name-from-link "/etc/localtime")])
-               (or (and name
-                        (guard (c [(time-zone-not-found-error? c) #f])
-                          (time-zone name)))
-                   (file-zone-or-utc "/etc/localtime" name)))
-             utc)]
-        [(string=? tz "") utc]
-        [else
-         (let ([spec (if (char=? (string-ref tz 0) #\:) (substring tz 1 (string-length tz)) tz)])
-           (cond
-             [(and (fx> (string-length spec) 0) (char=? (string-ref spec 0) #\/))
-              (file-zone-or-utc spec (or (zone-name-in-path spec) (zone-name-from-link spec)))]
-             [(guard (c [(time-zone-not-found-error? c) #f]) (time-zone spec))]
-             [(posix-string->zone-rules spec) => (lambda (rules) (%make-time-zone spec rules #f))]
-             [else utc]))])))
+        (%make-time-zone name (bytevector->zone-rules (read-zone-file who path)) #f)))
+    (define (named name) (guard (c [(time-zone-not-found-error? c) #f]) (time-zone name)))
+    (cond
+      [(not tz)
+       (if (file-exists? localtime)
+           (let* ([name (zone-name-from-link localtime)] [zone (and name (named name))])
+             (if zone (values zone name) (values (file-zone-or-utc localtime name) #f)))
+           (values utc #f))]
+      [(string=? tz "") (values utc #f)]
+      [else
+       (let ([spec (if (char=? (string-ref tz 0) #\:) (substring tz 1 (string-length tz)) tz)])
+         (cond
+           [(and (fx> (string-length spec) 0) (char=? (string-ref spec 0) #\/))
+            (values (file-zone-or-utc spec (or (zone-name-in-path spec) (zone-name-from-link spec))) #f)]
+           [(named spec) => (lambda (zone) (values zone spec))]
+           [(posix-string->zone-rules spec) => (lambda (rules) (values (%make-time-zone spec rules #f) #f))]
+           [else (values utc #f)]))]))
+
+  (define-record-type local-zone
+    (sealed #t)
+    (fields tz localtime stamp zone name))
+
+  (define local-zone-cache #f)
+  (define local-zone-mutex (make-mutex))
+
+  ;; A new link, or a file written in place of the local time file, has a
+  ;; new change time; Chez gives no inode number, which glibc compares. The
+  ;; file a link names is checked too unless the link names a zone in the
+  ;; zone directory, whose file the zone cache follows.
+  (define (localtime-stamp path named?)
+    (guard (c [(i/o-error? c) #f])
+      (cons (file-change-time path #f) (and (not named?) (file-change-time path #t)))))
+
+  (define (same-stamp? a b)
+    (if (and a b)
+        (and (time=? (car a) (car b))
+             (if (cdr a) (and (cdr b) (time=? (cdr a) (cdr b))) (not (cdr b))))
+        (eq? a b)))
+
+  ;; As glibc's tzset: the zone is kept while TZ keeps its value, and with TZ
+  ;; unset the local time file is checked on every call, so a change of
+  ;; either is seen at once without finding the zone again each time.
+  (define (local-time-zone-from localtime)
+    (let ([tz (getenv "TZ")] [cached (with-mutex local-zone-mutex local-zone-cache)])
+      (define (kept)
+        (and cached
+             (equal? tz (local-zone-tz cached))
+             (string=? localtime (local-zone-localtime cached))
+             (or tz (same-stamp? (localtime-stamp localtime (local-zone-name cached)) (local-zone-stamp cached)))
+             (let ([name (local-zone-name cached)])
+               (if name
+                   (guard (c [(time-zone-not-found-error? c) #f]) (time-zone name))
+                   (local-zone-zone cached)))))
+      (or (kept)
+          (let ([stamp (and (not tz) (localtime-stamp localtime #f))])
+            (let-values ([(zone name) (find-local-time-zone tz localtime)])
+              (let ([stamp (if (and stamp name) (cons (car stamp) #f) stamp)])
+                (with-mutex local-zone-mutex (set! local-zone-cache (make-local-zone tz localtime stamp zone name))))
+              zone)))))
+
+  (define (local-time-zone) (local-time-zone-from "/etc/localtime"))
 
   (define (time-zone-offset-seconds zone seconds)
     (let ([rules (time-zone-rules zone)])
