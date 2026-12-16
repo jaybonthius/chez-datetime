@@ -65,32 +65,29 @@
     (unless (or (not digits) (and (fixnum? digits) (fx<= 0 digits 9)))
       (assertion-violationf who "~s is not #f or a digit count from 0 to 9" digits)))
 
-  (define (offset-string offset)
-    (let ([a (fxabs offset)] [s (make-string 6)])
-      (string-set! s 0 (if (fx< offset 0) #\- #\+))
-      (put-two-digits! s 1 (fxquotient a 3600))
-      (string-set! s 3 #\:)
-      (put-two-digits! s 4 (fxremainder (fxquotient a 60) 60))
-      (if (fx= (fxremainder a 60) 0)
-          s
-          (let ([t (make-string 9)])
-            (string-copy! s 0 t 0 6)
-            (string-set! t 6 #\:)
-            (put-two-digits! t 7 (fxremainder a 60))
-            t))))
+  (define (offset-length offset) (if (fx= (fxremainder offset 60) 0) 6 9))
 
-  ;; Temporal rounds an offset to the minute when it writes one beside a
-  ;; zone name; the name keeps the instant exact.
-  (define (rounded-offset-string offset)
-    (offset-string (round-to-increment offset 60 'half-expand)))
+  (define (put-offset! s i offset)
+    (let ([a (fxabs offset)])
+      (string-set! s i (if (fx< offset 0) #\- #\+))
+      (put-two-digits! s (fx+ i 1) (fxquotient a 3600))
+      (string-set! s (fx+ i 3) #\:)
+      (put-two-digits! s (fx+ i 4) (fxremainder (fxquotient a 60) 60))
+      (unless (fx= (fxremainder a 60) 0)
+        (string-set! s (fx+ i 6) #\:)
+        (put-two-digits! s (fx+ i 7) (fxremainder a 60)))))
 
-  (define (date-time-string wall ns digits tail)
+  ;; Offset is #f for none, Z for Z, or seconds east of UTC; the suffix
+  ;; follows it. The string is made once, at its full length.
+  (define (date-time-string wall ns digits offset suffix)
     (let*-values ([(days) (fxdiv wall 86400)]
                   [(secs) (fxmod wall 86400)]
                   [(year month day) (civil-from-days days)])
       (let* ([yl (year-length year)]
              [fl (fraction-length ns digits)]
-             [s (make-string (fx+ (fx+ yl 15) (fx+ fl (string-length tail))))])
+             [at (fx+ (fx+ yl 15) fl)]
+             [ol (cond [(not offset) 0] [(eq? offset 'Z) 1] [else (offset-length offset)])]
+             [s (make-string (fx+ (fx+ at ol) (string-length suffix)))])
         (put-year! s 0 year)
         (string-set! s yl #\-)
         (put-two-digits! s (fx+ yl 1) month)
@@ -103,7 +100,10 @@
         (string-set! s (fx+ yl 12) #\:)
         (put-two-digits! s (fx+ yl 13) (fxremainder secs 60))
         (put-fraction! s (fx+ yl 15) ns fl)
-        (string-copy! tail 0 s (fx+ (fx+ yl 15) fl) (string-length tail))
+        (cond
+          [(eq? offset 'Z) (string-set! s at #\Z)]
+          [offset (put-offset! s at offset)])
+        (string-copy! suffix 0 s (fx+ at ol) (string-length suffix))
         s)))
 
   (define instant->rfc3339
@@ -112,7 +112,7 @@
       [(i digits)
        (check-instant 'instant->rfc3339 i)
        (check-digits 'instant->rfc3339 digits)
-       (date-time-string (instant-seconds i) (instant-nanosecond i) digits "Z")]))
+       (date-time-string (instant-seconds i) (instant-nanosecond i) digits 'Z "")]))
 
   (define zoned-date-time->rfc3339
     (case-lambda
@@ -121,9 +121,10 @@
        (check-zoned-date-time 'zoned-date-time->rfc3339 z)
        (check-digits 'zoned-date-time->rfc3339 digits)
        (let ([i (zoned-date-time-instant z)] [offset (zoned-date-time-offset z)])
-         (date-time-string (fx+ (instant-seconds i) offset) (instant-nanosecond i) digits
-           (offset-string offset)))]))
+         (date-time-string (fx+ (instant-seconds i) offset) (instant-nanosecond i) digits offset ""))]))
 
+  ;; Temporal rounds an offset to the minute when it writes one beside a
+  ;; zone name; the name keeps the instant exact.
   (define zoned-date-time->rfc9557
     (case-lambda
       [(z) (zoned-date-time->rfc9557 z #f)]
@@ -136,7 +137,7 @@
              [name (time-zone-name (zoned-date-time-time-zone z))])
          (unless name (assertion-violationf who "~s is in a zone with no name" z))
          (date-time-string (fx+ (instant-seconds i) offset) (instant-nanosecond i) digits
-           (string-append (rounded-offset-string offset) "[" name "]")))]))
+           (round-to-increment offset 60 'half-expand) (string-append "[" name "]")))]))
 
   ;; RFC 3339's date-time: four-digit years, T, t or a space, and Z, z or a
   ;; numeric offset; a second of 60 reads as 59.
@@ -551,7 +552,7 @@
       [(dt digits)
        (check-plain-date-time 'plain-date-time->iso8601 dt)
        (check-digits 'plain-date-time->iso8601 digits)
-       (date-time-string (plain-date-time-wall-seconds dt) (plain-date-time-nanosecond dt) digits "")]))
+       (date-time-string (plain-date-time-wall-seconds dt) (plain-date-time-nanosecond dt) digits #f "")]))
 
   ;; Temporal's TemporalDurationToString: the sub-second fields join the
   ;; seconds as a fraction.
