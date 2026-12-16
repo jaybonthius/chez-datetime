@@ -1,6 +1,6 @@
 (library (datetime values)
   (export time-unit time-unit? unit-index unit-nanoseconds check-unit
-          rounding-mode rounding-mode? check-rounding-mode
+          rounding-mode check-rounding-mode
           disambiguation check-disambiguation
           offset-conflict check-offset-conflict
 
@@ -14,17 +14,16 @@
           plain-date-month %plain-date-month plain-date-day %plain-date-day
           plain-date-weekday plain-date-day-of-year plain-date-week-of-year plain-date-year-of-week
           plain-date-days-in-month plain-date-days-in-year plain-date-in-leap-year?
-          iso-week-date->plain-date plain-date->days days->plain-date days-in-range?
-          check-days-range
+          iso-week-date->plain-date days->plain-date days-in-range?
           plain-date=? plain-date<? plain-date<=? plain-date>? plain-date>=? check-plain-date
 
-          plain-time? make-plain-time %make-plain-time plain-time-hour %plain-time-hour
+          plain-time? make-plain-time plain-time-hour %plain-time-hour
           plain-time-minute %plain-time-minute
           plain-time-second %plain-time-second plain-time-nanosecond %plain-time-nanosecond
           plain-time->nanoseconds nanoseconds->plain-time
           plain-time=? plain-time<? plain-time<=? plain-time>? plain-time>=? check-plain-time
 
-          plain-date-time? make-plain-date-time %make-plain-date-time
+          plain-date-time? make-plain-date-time
           plain-date-time-year %plain-date-time-year plain-date-time-month
           %plain-date-time-month plain-date-time-day %plain-date-time-day
           plain-date-time-hour %plain-date-time-hour
@@ -34,11 +33,11 @@
           plain-date-time=? plain-date-time<? plain-date-time<=? plain-date-time>?
           plain-date-time>=?
           check-plain-date-time plain-date-time-wall-seconds wall-seconds->plain-date-time
-          wall-in-range? check-wall-range
+          wall-in-range?
 
           duration? make-duration %make-duration duration-seconds %duration-seconds
           duration-nanosecond %duration-nanosecond
-          duration->nanoseconds nanoseconds->duration check-duration max-duration-seconds
+          duration->nanoseconds nanoseconds->duration check-duration
 
           span? make-span %make-span span-years %span-years span-months %span-months
           span-weeks %span-weeks span-days %span-days span-hours %span-hours
@@ -49,10 +48,10 @@
 
           time-zone? time-zone time-zone-name %time-zone-name fixed-time-zone
           posix-time-zone tzif->time-zone
-          local-time-zone utc-time-zone check-time-zone time-zone-fixed-offset
+          local-time-zone check-time-zone
           time-zone-offset time-zone-abbreviation time-zone-offset-seconds
           time-zone-next-transition time-zone-previous-transition
-          zone-possible-offsets zone-transition-after wall->instant offset->identifier
+          zone-possible-offsets zone-transition-after wall->instant
 
           zoned-date-time? zoned-date-time-instant %zoned-date-time-instant
           zoned-date-time-time-zone %zoned-date-time-time-zone zoned-date-time-offset
@@ -202,9 +201,6 @@
 
   (define (days-in-range? days) (and (fixnum? days) (fx<= min-days days max-days)))
 
-  (define (check-days-range who days)
-    (unless (days-in-range? days) (raise-datetime-error who "date out of range")))
-
   (define (plain-date->days d)
     (days-from-civil (%plain-date-year d) (%plain-date-month d) (%plain-date-day d)))
 
@@ -280,8 +276,10 @@
 
   (define (check-clock who hour minute second nanosecond)
     (unless (and (fixnum? hour) (fx<= 0 hour 23)) (assertion-violationf who "~s is not an hour from 0 to 23" hour))
-    (unless (and (fixnum? minute) (fx<= 0 minute 59)) (assertion-violationf who "~s is not a minute from 0 to 59" minute))
-    (unless (and (fixnum? second) (fx<= 0 second 59)) (assertion-violationf who "~s is not a second from 0 to 59" second))
+    (unless (and (fixnum? minute) (fx<= 0 minute 59))
+      (assertion-violationf who "~s is not a minute from 0 to 59" minute))
+    (unless (and (fixnum? second) (fx<= 0 second 59))
+      (assertion-violationf who "~s is not a second from 0 to 59" second))
     (check-nanosecond who nanosecond))
 
   (define make-plain-time
@@ -501,8 +499,6 @@
       s))
 
   (define utc (%make-time-zone "UTC" #f 0))
-
-  (define (utc-time-zone) utc)
 
   (define (fixed-time-zone offset)
     (unless (and (fixnum? offset) (fx< -86400 offset 86400))

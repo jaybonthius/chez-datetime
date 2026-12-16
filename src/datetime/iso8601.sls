@@ -4,8 +4,8 @@
           iso8601->instant iso8601->plain-date iso8601->plain-time iso8601->plain-date-time
           iso8601->span plain-date->iso8601 plain-time->iso8601 plain-date-time->iso8601
           span->iso8601
-          put-two-digits! put-digits! year-length put-year! fraction-length put-fraction!
-          check-digits power-of-ten)
+          put-two-digits! put-digits!
+          power-of-ten)
   (import (chezscheme) (datetime civil) (datetime conditions) (datetime values)
           (datetime arithmetic))
 
@@ -266,7 +266,9 @@
                                              (fraction s (fx+ second-at 3) #t)
                                              (values 0 (fx+ second-at 2)))])
                       (if ns
-                          (values (+ (* (fx+ (fx* hour 3600) (fx+ (fx* minute 60) (fxmin second 59))) 1000000000) ns) j)
+                          (values (+ (* (fx+ (fx* hour 3600) (fx+ (fx* minute 60) (fxmin second 59))) 1000000000)
+                                     ns)
+                                  j)
                           (values #f i)))]))])))))
 
   (define (offset-part s i sub-minute?)
@@ -554,7 +556,8 @@
   (define (span->iso8601 s)
     (check-span 'span->iso8601 s)
     (let ([out (open-output-string)])
-      (define (part n designator) (unless (zero? n) (put-string out (number->string (abs n))) (put-char out designator)))
+      (define (part n designator)
+        (unless (zero? n) (put-string out (number->string (abs n))) (put-char out designator)))
       (when (fx< (span-sign s) 0) (put-char out #\-))
       (put-char out #\P)
       (part (%span-years s) #\Y)
@@ -595,7 +598,8 @@
       (define (date-units i units fields)
         (cond
           [(fx= i n) (and (pair? fields) (duration-span s fields #f 0))]
-          [(char-ci=? (string-ref s i) #\T) (time-units (fx+ i 1) '((#\H . hours) (#\M . minutes) (#\S . seconds)) fields #f)]
+          [(char-ci=? (string-ref s i) #\T)
+           (time-units (fx+ i 1) '((#\H . hours) (#\M . minutes) (#\S . seconds)) fields #f)]
           [else
            (let-values ([(v j) (number i)])
              (let ([unit (and v (unit-at j units))])
@@ -605,7 +609,9 @@
             (and any? (duration-span s fields #f 0))
             (let-values ([(v j) (number i)])
               (and v
-                   (let-values ([(frac k) (if (memv (char-at s j) '(#\. #\,)) (fraction s (fx+ j 1) #t) (values #f j))])
+                   (let-values ([(frac k) (if (memv (char-at s j) '(#\. #\,))
+                                              (fraction s (fx+ j 1) #t)
+                                              (values #f j))])
                      (and (or frac (fx= k j))
                           (let ([unit (unit-at k units)])
                             (and unit

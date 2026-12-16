@@ -1,9 +1,8 @@
 (library (datetime tzif)
   (export bytevector->zone-rules posix-string->zone-rules
-          zone-rules? zone-rules-type-at zone-rules-local
+          zone-rules-type-at zone-rules-local
           zone-rules-next-transition zone-rules-previous-transition
-          zone-rules-type-offset zone-rules-type-abbreviation zone-rules-type-dst?
-          zone-rules-posix-string)
+          zone-rules-type-offset zone-rules-type-abbreviation zone-rules-type-dst?)
   (import (chezscheme) (datetime civil) (datetime conditions))
 
   (define-record-type rule-day
@@ -185,8 +184,10 @@
       [(posix-rule-interior? rule)
        (let* ([year (year-of-seconds t)] [start (rule-start rule year)] [end (rule-end rule year)])
          (cond
-           [(fx< start end) (if (and (fx<= start t) (fx< t end)) (posix-rule-dst-type rule) (posix-rule-std-type rule))]
-           [(fx> start end) (if (and (fx<= end t) (fx< t start)) (posix-rule-std-type rule) (posix-rule-dst-type rule))]
+           [(fx< start end)
+            (if (and (fx<= start t) (fx< t end)) (posix-rule-dst-type rule) (posix-rule-std-type rule))]
+           [(fx> start end)
+            (if (and (fx<= end t) (fx< t start)) (posix-rule-std-type rule) (posix-rule-dst-type rule))]
            [else (rule-type-around rule t)]))]
       [else (rule-type-around rule t)]))
 
@@ -529,7 +530,10 @@
   (define (finish times types offsets dst abbreviations rule rule-only? footer)
     (let* ([n (fxvector-length times)] [walls (make-fxvector n)])
       (fxvector-set! walls 0 (least-fixnum))
-      (let loop ([i 1] [previous-offset (fxvector-ref offsets (fxvector-ref types 0))] [previous-end #f] [separate? #t])
+      (let loop ([i 1]
+                 [previous-offset (fxvector-ref offsets (fxvector-ref types 0))]
+                 [previous-end #f]
+                 [separate? #t])
         (if (fx= i n)
             (make-zone-rules times walls types offsets dst abbreviations rule rule-only? footer separate?)
             (let* ([t (fxvector-ref times i)]

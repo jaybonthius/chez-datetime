@@ -1,6 +1,6 @@
 (library (datetime rfc5322)
   (export rfc5322->zoned-date-time zoned-date-time->rfc5322 http-date->instant instant->http-date
-          http-date->instant-in-year day-names long-day-names month-names)
+          day-names long-day-names month-names)
   (import (chezscheme) (datetime civil) (datetime values) (datetime iso8601))
 
   (define day-names '#("Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun"))
@@ -218,7 +218,9 @@
   ;; those digits.
   (define (http-date->instant-in-year s this-year)
     (let ([n (string-length s)])
-      (define (at? i text) (and (fx<= (fx+ i (string-length text)) n) (string=? (substring s i (fx+ i (string-length text))) text)))
+      (define (at? i text)
+        (let ([end (fx+ i (string-length text))])
+          (and (fx<= end n) (string=? (substring s i end) text))))
       (define (two i) (let ([a (digit-at s i)] [b (digit-at s (fx+ i 1))]) (and a b (fx+ (fx* a 10) b))))
       (define (four i) (let ([a (two i)] [b (two (fx+ i 2))]) (and a b (fx+ (fx* a 100) b))))
       (define (clock i)

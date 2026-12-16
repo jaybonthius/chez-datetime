@@ -210,7 +210,8 @@
                          [(#\P) (put-text out (if (fx< (hour) 12) "am" "pm") d)]
                          [(#\Q) (if (parts-zone-name f)
                                     (put-string out (parts-zone-name f))
-                                    (put-offset out (need (parts-offset f) "zone") (if (fx= (directive-colons d) 0) 0 1)))]
+                                    (put-offset out (need (parts-offset f) "zone")
+                                      (if (fx= (directive-colons d) 0) 0 1)))]
                          [(#\q) (number (fx+ (fxquotient (fx- (need (parts-month f) "date") 1) 3) 1) #\0 1)]
                          [(#\S) (number (need (parts-second f) "time") #\0 2)]
                          [(#\s) (number (need (parts-epoch-seconds f) "instant") #\0 1)]
@@ -447,7 +448,9 @@
         [(or (parse-state-zone st) (parse-state-offset st))
          (and (number? days) time
               (let* ([wall (+ (* days 86400) (quotient time 1000000000))] [ns (remainder time 1000000000)]
-                     [zone (if (parse-state-zone st) (time-zone (parse-state-zone st)) (offset-zone (parse-state-offset st)))])
+                     [zone (if (parse-state-zone st)
+                               (time-zone (parse-state-zone st))
+                               (offset-zone (parse-state-offset st)))])
                 (and (wall-in-range? wall ns)
                      (make-zoned-from-seconds
                        (if (and (parse-state-zone st) (not (parse-state-offset st)))

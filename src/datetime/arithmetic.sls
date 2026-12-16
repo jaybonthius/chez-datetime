@@ -12,8 +12,7 @@
           span->duration duration->span
           duration+ duration- duration-negate duration-abs
           duration=? duration<? duration<=? duration>? duration>=?
-          round-to-increment span-default-largest-unit internal->span
-          zone-epoch-nanoseconds date-plus-days)
+          round-to-increment span-default-largest-unit)
   (import (chezscheme) (datetime civil) (datetime conditions) (datetime values))
 
   (define day-ns 86400000000000)
@@ -81,8 +80,6 @@
 
   (define (internal-sign d)
     (let ([s (internal-date-sign d)]) (if (fx= s 0) (sign (internal-time d)) s)))
-
-  (define (with-days d days) (make-internal (internal-years d) (internal-months d) (internal-weeks d) days (internal-time d)))
 
   (define (span->internal s)
     (make-internal (%span-years s) (%span-months s) (%span-weeks s) (%span-days s)
@@ -197,7 +194,8 @@
           (values 0 0 0 0)
           (let-values ([(years months)
                         (if (memq largest '(year month))
-                            (let* ([years (let loop ([candidate (let ([c (- (%plain-date-year two) (%plain-date-year one))])
+                            (let* ([years (let loop ([candidate (let ([c (- (%plain-date-year two)
+                                                                            (%plain-date-year one))])
                                                                   (if (zero? c) 0 (- c s)))]
                                                      [years 0])
                                             (if (date-surpasses? s one candidate 0 two)
@@ -393,7 +391,8 @@
                     (cond
                       [(or (calendar-unit? smallest) (and zone (eq? smallest 'day)))
                        (let-values ([(d nudged-ns expanded? total)
-                                     (nudge-to-calendar-unit s d origin-ns dest-ns d0 t0 zone increment smallest mode)])
+                                     (nudge-to-calendar-unit s d origin-ns dest-ns d0 t0 zone increment smallest
+                                       mode)])
                          (values d nudged-ns expanded?))]
                       [zone (nudge-to-zoned-time s d d0 t0 zone increment smallest mode)]
                       [else (nudge-to-day-or-time d dest-ns largest increment smallest mode)])])
@@ -509,7 +508,8 @@
       (when (and (span? amount) (date-unit? (span-default-largest-unit amount)))
         (assertion-violationf 'instant-add "~s has units of days or larger" amount))
       (if (duration? amount)
-          (let-values ([(carry ns) (fxdiv-and-mod (fx+ (%instant-nanosecond i) (%duration-nanosecond amount)) second-ns)])
+          (let-values ([(carry ns) (fxdiv-and-mod (fx+ (%instant-nanosecond i) (%duration-nanosecond amount))
+                                     second-ns)])
             (let ([s (fx+ (fx+ (%instant-seconds i) (%duration-seconds amount)) carry)])
               (check-instant-range 'instant-add s ns)
               (%make-instant s ns)))
@@ -603,7 +603,8 @@
        (nanoseconds->plain-time
          (mod (round-to-increment (time-of-day-ns t) (* increment (unit-nanoseconds smallest)) mode) day-ns))]))
 
-  (define (date-time-date dt) (%make-plain-date (%plain-date-time-year dt) (%plain-date-time-month dt) (%plain-date-time-day dt)))
+  (define (date-time-date dt)
+    (%make-plain-date (%plain-date-time-year dt) (%plain-date-time-month dt) (%plain-date-time-day dt)))
 
   (define (date-time-ns-of-day dt)
     (+ (* (fx+ (fx* 3600 (%plain-date-time-hour dt))
@@ -825,7 +826,8 @@
                 largest))]
            [else
             (when (or (calendar-unit? existing) (calendar-unit? largest))
-              (assertion-violationf who "~s needs a plain date or a zoned date-time to round years, months or weeks" s))
+              (assertion-violationf who
+                "~s needs a plain date or a zoned date-time to round years, months or weeks" s))
             (let ([time (span-time-nanoseconds s)])
               (internal->span who
                 (if (eq? smallest 'day)
