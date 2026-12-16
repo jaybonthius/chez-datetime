@@ -35,7 +35,7 @@
   (for-each
     (lambda (s) (check-equal? (list s "2024-01-10T05:34:45-05:00[-05:00]") (list s (read-date s))))
     '("Wed, 10 Jan 2024 05:34:45 -0500 (wat)" "Wed, 10 Jan 2024 05:34:45 -0500 (w(a)t)"
-      "Wed, 10 Jan 2024 05:34:45 -0500 (w\\(a\\)t)" "Wed, 10 \t   Jan \n\r\n\n 2024       05:34:45    -0500"
+      "Wed, 10 Jan 2024 05:34:45 -0500 (w\\(a\\)t)" "Wed, 10 \t   Jan \r\n \n\t 2024       05:34:45    -0500"
       "Wed, 10 Jan 2024 05:34:45 -0500 " "Wed,10 Jan 2024 05:34:45 -0500" "Wed    ,     10 Jan 2024 05:34:45 -0500"
       "Wed    ,10 Jan 2024 05:34:45 -0500" "Wed, 10 Jan 2024 05   :34:  45 -0500" "Wed, 10 Jan 2024 05 :  34 :   45 -0500"
       "(one)Wed(two),(three)10(four)Jan(five)2024(six)05:34:45(seven)-0500(eight)"
@@ -50,7 +50,13 @@
       "Fri, 21 Nov 1997 09:55:06 -060" "Fri, 21  1997 09:55:06 -0600"
       "Fri, 21 Nov 1997 09:55:06 -0600 (unclosed" "Fri, 21 Nov 1997 09:55:06 -0600 x"
       "Fri, 21 Nov 1899 09:55:06 -0600" "Fri, 21 Nov 1997 09:55:06 +2400" "Fri, 21 Nov 1997 09:55:06 -0660"
-      "Fri, 21 Nov 1997 9:55:06 -0600" "Fri, 21 Nov 1997 09:55:6 -0600" "Fri, 21 Nov 1997 09:55:06")))
+      "Fri, 21 Nov 1997 9:55:06 -0600" "Fri, 21 Nov 1997 09:55:6 -0600" "Fri, 21 Nov 1997 09:55:06"))
+  ;; jiff takes any white space; a line break in RFC 5322 must fold, before
+  ;; a space or tab.
+  (for-each
+    (lambda (s) (check-equal? (list s #f) (list s (read-date s))))
+    '("Wed, 10 \t   Jan \n\r\n\n 2024       05:34:45    -0500" "Wed, 10 Jan\r 2024 05:34:45 -0500"
+      "Wed, 10 Jan\r\n2024 05:34:45 -0500" "Wed, 10 Jan\n\n 2024 05:34:45 -0500")))
 
 (test "Go's dates, where RFC 5322 agrees"
   (check-equal? "1997-11-21T09:55:06-06:00[-06:00]" (read-date "Fri, 21 Nov 1997 09:55:06 -0600 (MDT)"))

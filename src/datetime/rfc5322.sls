@@ -21,13 +21,14 @@
     (and (fx< i (string-length s))
          (let ([v (fx- (char->integer (string-ref s i)) 48)]) (and (fx<= 0 v 9) v))))
 
-  (define (whitespace? c) (memv c '(#\space #\tab #\return #\newline)))
-
   ;; RFC 5322's CFWS: white space and comments, which nest and quote with a
-  ;; backslash. Depth is a counter, so nesting costs no stack. Returns the
+  ;; backslash. A line break counts only before a space or tab, as folding;
+  ;; a bare LF is taken as a line end besides CRLF, since stored mail often
+  ;; has those. Depth is a counter, so nesting costs no stack. Returns the
   ;; index after it, or #f for an unclosed comment.
   (define (skip-cfws s i)
     (let ([n (string-length s)])
+      (define (blank? j) (and (fx< j n) (memv (string-ref s j) '(#\space #\tab))))
       (let loop ([i i] [depth 0])
         (cond
           [(fx= i n) (and (fx= depth 0) i)]
@@ -35,7 +36,11 @@
           [(and (fx> depth 0) (char=? (string-ref s i) #\))) (loop (fx+ i 1) (fx- depth 1))]
           [(and (fx> depth 0) (char=? (string-ref s i) #\\)) (and (fx< (fx+ i 1) n) (loop (fx+ i 2) depth))]
           [(fx> depth 0) (loop (fx+ i 1) depth)]
-          [(whitespace? (string-ref s i)) (loop (fx+ i 1) depth)]
+          [(blank? i) (loop (fx+ i 1) depth)]
+          [(and (char=? (string-ref s i) #\newline) (blank? (fx+ i 1))) (loop (fx+ i 2) depth)]
+          [(and (char=? (string-ref s i) #\return) (fx< (fx+ i 1) n) (char=? (string-ref s (fx+ i 1)) #\newline)
+                (blank? (fx+ i 2)))
+           (loop (fx+ i 3) depth)]
           [else i]))))
 
   (define (number s i most)
