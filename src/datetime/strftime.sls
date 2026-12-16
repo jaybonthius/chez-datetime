@@ -115,18 +115,21 @@
   (define (put-padded out v default-pad default-width d)
     (put-number out v (or (directive-pad d) default-pad) (or (directive-width d) default-width)))
 
-  (define (put-number out v pad width)
-    (let* ([a (fxabs v)]
-           [fill (fx- width (fx+ (digit-count a) (if (fx< v 0) 1 0)))])
+  (define (put-number out v pad width) (put-signed out (fx< v 0) (fxabs v) pad width))
+
+  (define (put-signed out negative? a pad width)
+    (let ([fill (fx- width (fx+ (digit-count a) (if negative? 1 0)))])
       (when (eqv? pad #\space) (put-repeated out #\space fill))
-      (when (fx< v 0) (put-char out #\-))
+      (when negative? (put-char out #\-))
       (when (eqv? pad #\0) (put-repeated out #\0 fill))
       (put-natural out a)))
 
-  ;; Flags and widths as GNU's strftime, and so Emacs and date(1), have
-  ;; them: # puts names in capitals and AM, PM and zone abbreviations in
-  ;; small letters, ^ leaves %P alone, a width pads text on the left, and
-  ;; %F's width pads its year, as GNU writes %F as %+4Y-%m-%d.
+  ;; Flags, widths and years as GNU's strftime, and so Emacs and date(1),
+  ;; have them: # puts names in capitals and AM, PM and zone abbreviations
+  ;; in small letters, ^ leaves %P alone, and a width pads text on the left.
+  ;; %F is %+4Y-%m-%d unless a width or a padding flag sets its year's
+  ;; width. A year before 0 gives %y and %g from its magnitude, and %C as
+  ;; its sign and the magnitude's century, so -0 for years -1 to -99.
   (define (put-text out s d)
     (put-padded-text out
       (case (directive-letter-case d)
@@ -221,12 +224,12 @@
                        => (lambda (e)
                             (let ([s (format-date-time e x)])
                               (cond
-                                [(and (char=? letter #\F) (directive-width d))
-                                 (put-number out (year) (or (directive-pad d) #\0) (fx- (directive-width d) 6))
+                                [(and (char=? letter #\F) (or (directive-pad d) (directive-width d)))
+                                 (put-number out (year) (or (directive-pad d) #\0)
+                                   (if (directive-width d) (fx- (directive-width d) 6) 0))
                                  (put-string out (substring s (fx- (string-length s) 6) (string-length s)))]
+                                [(and (char=? letter #\F) (fx> (year) 9999)) (put-char out #\+) (put-string out s)]
                                 [(eq? (directive-letter-case d) 'swap) (put-padded-text out s d)]
-                                [(and (char=? letter #\F) (> (year) 9999) (not (directive-pad d)))
-                                 (put-text out (string-append "+" s) d)]
                                 [else (put-text out s d)])))]
                       [else
                        (case letter
@@ -235,13 +238,15 @@
                          [(#\A) (put-text out (vector-ref long-day-names (fx- (need (parts-weekday f) "date") 1)) d)]
                          [(#\b #\h) (put-text out (vector-ref month-names (fx- (need (parts-month f) "date") 1)) d)]
                          [(#\B) (put-text out (vector-ref long-month-names (fx- (need (parts-month f) "date") 1)) d)]
-                         [(#\C) (number (quotient (year) 100) #\0 2)]
+                         [(#\C) (let ([y (year)])
+                                  (put-signed out (fx< y 0) (fxquotient (fxabs y) 100) (or (directive-pad d) #\0)
+                                    (or (directive-width d) 2)))]
                          [(#\d) (number (need (parts-day f) "date") #\0 2)]
                          [(#\e) (number (need (parts-day f) "date") #\space 2)]
                          [(#\f) (put-fraction out (need (parts-nanosecond f) "time") (directive-width d))]
                          [(#\N) (put-nanoseconds out (need (parts-nanosecond f) "time") d)]
                          [(#\G) (number (let-values ([(y w) (iso-week)]) y) #\0 4)]
-                         [(#\g) (number (let-values ([(y w) (iso-week)]) (mod y 100)) #\0 2)]
+                         [(#\g) (number (let-values ([(y w) (iso-week)]) (fxremainder (fxabs y) 100)) #\0 2)]
                          [(#\H) (number (hour) #\0 2)]
                          [(#\I) (number (let ([h (fxmodulo (hour) 12)]) (if (fx= h 0) 12 h)) #\0 2)]
                          [(#\j) (number (need (parts-day-of-year f) "date") #\0 3)]
@@ -266,7 +271,7 @@
                          [(#\W) (number (week-number (need (parts-day-of-year f) "date") (parts-weekday f) 1) #\0 2)]
                          [(#\w) (number (fxmodulo (need (parts-weekday f) "date") 7) #\0 1)]
                          [(#\Y) (number (year) #\0 4)]
-                         [(#\y) (number (mod (year) 100) #\0 2)]
+                         [(#\y) (number (fxremainder (fxabs (year)) 100) #\0 2)]
                          [(#\Z) (put-text out (need (parts-abbreviation f) "zone") d)]
                          [(#\z) (put-offset out (need (parts-offset f) "offset") (directive-colons d) d)]
                          [else (assertion-violationf who "~s has an unknown directive %~a" pattern letter)])])
@@ -279,10 +284,10 @@
             (mutable day-of-year) (mutable weekday) (mutable week-year) (mutable short-week-year)
             (mutable iso-week) (mutable sunday-week) (mutable monday-week) (mutable hour) (mutable pm?)
             (mutable minute) (mutable second) (mutable nanosecond) (mutable offset) (mutable zone)
-            (mutable epoch-seconds)))
+            (mutable epoch-seconds) (mutable negative-century?)))
 
   (define (new-parse-state)
-    (make-parse-state #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
+    (make-parse-state #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f #f))
 
   ;; Reads the text against the pattern as POSIX's strptime and jiff do:
   ;; white space in the pattern matches any run of it, including none; a
@@ -366,7 +371,10 @@
           [(#\b #\B #\h)
            (let ([m (names j long-month-names month-names)])
              (and m (begin (parse-state-month-set! st (fx+ (car m) 1)) (cdr m))))]
-          [(#\C) (signed! j d 2 parse-state-century-set! -99 99)]
+          [(#\C)
+           (let ([k (signed! j d 2 parse-state-century-set! -99 99)])
+             (when k (parse-state-negative-century?-set! st (eqv? (text-char (skip-white j)) #\-)))
+             k)]
           [(#\d #\e) (number! j d 2 parse-state-day-set! 1 31)]
           [(#\f #\N) (fraction! j)]
           [(#\G) (signed! j d 4 parse-state-week-year-set! -271821 275760)]
@@ -426,9 +434,9 @@
 
   ;; POSIX's rule for two-digit years: 69 to 99 are 1969 to 1999, 00 to 68
   ;; are 2000 to 2068.
-  (define (full-year century short)
+  (define (full-year century negative? short)
     (cond
-      [century (+ (* century 100) (if (negative? century) (- (or short 0)) (or short 0)))]
+      [century (let ([y (+ (* (abs century) 100) (or short 0))]) (if negative? (- y) y))]
       [(fx< short 69) (fx+ short 2000)]
       [else (fx+ short 1900)]))
 
@@ -442,10 +450,11 @@
   (define (resolve who st)
     (let* ([year (or (parse-state-year st)
                      (and (or (parse-state-short-year st) (parse-state-century st))
-                          (full-year (parse-state-century st) (parse-state-short-year st))))]
+                          (full-year (parse-state-century st) (parse-state-negative-century? st)
+                            (parse-state-short-year st))))]
            [year (and year (<= -271821 year 275760) year)]
            [week-year (or (parse-state-week-year st)
-                          (and (parse-state-short-week-year st) (full-year #f (parse-state-short-week-year st))))]
+                          (and (parse-state-short-week-year st) (full-year #f #f (parse-state-short-week-year st))))]
            [weekday (parse-state-weekday st)]
            [days (cond
                    [(and year (parse-state-month st) (parse-state-day st))
